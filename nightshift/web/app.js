@@ -467,6 +467,8 @@ function renderDrawer() {
   if (["review", "planned"].includes(i.status)) acts.push(a("replan", "Move to next free slot"));
   if (["skipped"].includes(i.status)) acts.push(a("retry", "Plan again"));
   if (editable) acts.push(a("skip", "Skip", "btn-danger"));
+  const movable = i.status === "scheduled" && i.video_id;  // uploaded, not yet released
+  if (movable) acts.push(`<button class="btn btn-primary" data-act="ireschedule" data-id="${i.id}">Change release on YouTube</button>`);
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
   <aside class="drawer">
@@ -481,7 +483,9 @@ function renderDrawer() {
         <div class="row"><div style="flex:1"><label class="l">Release</label><input id="d_pub" type="datetime-local" value="${localInput(i.publish_at)}"></div>
           <div style="flex:1"><label class="l">Playlist ID</label><input id="d_pl" class="code" value="${esc(i.playlist_id || "")}"></div></div>
         ${i.edited ? `<div class="faint small">Edited by hand, so templates won't overwrite it.</div>` : ""}`
-      : `<dl class="kvtable"><dt>Release</dt><dd>${esc(fmtWhen(i.publish_at))} ${i.publish_at ? `(${esc(rel(i.publish_at))})` : ""}</dd>
+      : `${movable ? `<div><label class="l">Release (${esc(tz())})</label><input id="d_pub" type="datetime-local" value="${localInput(i.publish_at)}">
+          <div class="faint small">${i.publish_at ? "" : "Currently private without a release time. "}Sets the video to private and publishes it at this time.</div></div>` : ""}
+        <dl class="kvtable"><dt>Release</dt><dd>${esc(fmtWhen(i.publish_at))} ${i.publish_at ? `(${esc(rel(i.publish_at))})` : ""}</dd>
           <dt>Playlist</dt><dd class="mono">${esc(i.playlist_id || "–")}</dd><dt>Tags</dt><dd>${esc(i.tags.join(", ") || "–")}</dd></dl>
          <div><label class="l">Description</label><div class="small muted" style="white-space:pre-wrap">${esc(i.description || "–")}</div></div>`}
       <dl class="kvtable">
@@ -966,6 +970,8 @@ const ACT = {
   iact: el => post(`/api/items/${el.dataset.id}/${el.dataset.a}`).then(() => { toast("Done"); tick(); }),
   isave: el => post(`/api/items/${el.dataset.id}/edit`, { title: $("#d_title").value, description: $("#d_desc").value,
     tags: $("#d_tags").value, playlist_id: $("#d_pl").value, publish_at: $("#d_pub").value }).then(() => { toast("Saved"); tick(); }),
+  ireschedule: el => $("#d_pub").value ? post(`/api/items/${el.dataset.id}/reschedule`, { publish_at: $("#d_pub").value })
+    .then(() => { toast("Release changed on YouTube"); tick(); }) : toast("Pick a release time first", true),
   schedview: el => {
     const v = el.dataset.v;
     if (v === ui.sched) ui[v] = 0;   // clicking the active view jumps back to today / this week / this month

@@ -469,15 +469,8 @@ class Engine:
         finally:
             self.upload_lock.release()
 
-    def upload_item(self, item: dict, ch, dry: bool):
-        path = Path(item["source_path"])
-        if not path.exists():
-            self.db.update_item(item["id"], status="failed", error="Source file missing")
-            self.log("error", ch.id, f"File missing: {path}")
-            return
-        self.db.update_item(item["id"], status="uploading", progress=0, dry_run=int(dry), error=None)
-        self.log("info", ch.id, f"{'[DRY-RUN] ' if dry else ''}Uploading '{item['title']}'")
-        pub = parse_iso(item["publish_at"])
+    @staticmethod
+    def status_body(ch, pub: datetime | None) -> dict:
         up = ch.upload
         status = {"selfDeclaredMadeForKids": bool(up.get("made_for_kids", False)),
                   "embeddable": bool(up.get("embeddable", True))}
@@ -487,6 +480,31 @@ class Engine:
             status["privacyStatus"] = up.get("privacy", "public")
         if up.get("license"):
             status["license"] = up["license"]
+        return status
+
+    def reschedule(self, item: dict, pub: datetime):
+        """Change the release time of an already uploaded video on YouTube."""
+        if pub <= utcnow() + timedelta(minutes=5):
+            raise ValueError("The new release time must be at least 5 minutes in the future")
+        old = parse_iso(item["publish_at"])
+        if old and old <= utcnow():  # already public: a publishAt would make it private again
+            raise ValueError("This video is already published")
+        ch = self.cfg.channels[item["channel_id"]]
+        if not item["dry_run"]:
+            youtube.update_status(self.cfg, ch, item["video_id"], self.status_body(ch, pub))
+        self.db.update_item(item["id"], publish_at=iso(pub), edited=1)
+        self.log("info", ch.id, f"Release of '{item['title']}' changed to {pub.astimezone(self.cfg.tz):%a %d.%m %H:%M}")
+
+    def upload_item(self, item: dict, ch, dry: bool):
+        path = Path(item["source_path"])
+        if not path.exists():
+            self.db.update_item(item["id"], status="failed", error="Source file missing")
+            self.log("error", ch.id, f"File missing: {path}")
+            return
+        self.db.update_item(item["id"], status="uploading", progress=0, dry_run=int(dry), error=None)
+        self.log("info", ch.id, f"{'[DRY-RUN] ' if dry else ''}Uploading '{item['title']}'")
+        up = ch.upload
+        status = self.status_body(ch, parse_iso(item["publish_at"]))
         snippet = {"title": item["title"], "description": item["description"] or "",
                    "tags": json.loads(item["tags"] or "[]"), "categoryId": str(up.get("category_id", "20"))}
         if up.get("language"):

@@ -322,6 +322,9 @@ def make_handler(engine: Engine):
                     local = datetime.fromisoformat(body["publish_at"])
                     fields["publish_at"] = iso(local if local.tzinfo else local.replace(tzinfo=e.cfg.tz))
                 e.db.update_item(iid, **fields)
+            elif action == "reschedule" and item["status"] == "scheduled" and item["video_id"] and body.get("publish_at"):
+                local = datetime.fromisoformat(body["publish_at"])
+                e.reschedule(item, local if local.tzinfo else local.replace(tzinfo=e.cfg.tz))
             else:
                 raise ValueError(f"'{action}' is not possible while the item is {item['status']}")
             e.log("info", item["channel_id"], f"Item #{iid}: {action}")

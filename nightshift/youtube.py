@@ -169,6 +169,13 @@ def upload(cfg, channel, path: Path, body: dict, progress=None) -> str:
     return response["id"]
 
 
+def update_status(cfg, channel, video_id: str, status: dict):
+    """Replace a video's status (privacy, publishAt, ...). Costs 50 quota units."""
+    check_identity(cfg, channel)
+    yt = client(cfg, channel)
+    yt.videos().update(part="status", body={"id": video_id, "status": status}).execute()
+
+
 def add_to_playlist(cfg, channel, video_id: str, playlist_id: str):
     yt = client(cfg, channel)
     yt.playlistItems().insert(part="snippet", body={"snippet": {
