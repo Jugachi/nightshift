@@ -475,7 +475,7 @@ class Engine:
         status = {"selfDeclaredMadeForKids": bool(up.get("made_for_kids", False)),
                   "embeddable": bool(up.get("embeddable", True))}
         if pub:
-            status.update(privacyStatus="private", publishAt=pub.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+            status.update(privacyStatus="private", publishAt=pub.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))
         else:
             status["privacyStatus"] = up.get("privacy", "public")
         if up.get("license"):
