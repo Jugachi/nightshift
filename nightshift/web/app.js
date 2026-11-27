@@ -46,6 +46,11 @@ const LOC = "en-GB";
 const tz = () => S?.timezone || "Europe/Berlin";
 const fmt = (iso, o) => iso ? new Date(iso).toLocaleString(LOC, { timeZone: tz(), ...o }) : "";
 const fmtWhen = iso => iso ? `${fmt(iso, { weekday: "short", day: "numeric", month: "short" })}, ${fmtTime(iso)}` : "Immediately";
+// release label for an item: private/unlisted without a release time never goes public on its own
+const noRelease = i => !i.publish_at && i.privacy && i.privacy !== "public";
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const releaseText = (i, short = false) => i.publish_at ? fmtWhen(i.publish_at)
+  : noRelease(i) ? (short ? cap(i.privacy) : `${cap(i.privacy)}, no release time`) : i.video_id ? "Published" : "Immediately";
 const fmtTime = iso => fmt(iso, { hour: "2-digit", minute: "2-digit" });
 const dayKey = iso => new Date(iso).toLocaleDateString("sv-SE", { timeZone: tz() });
 const localInput = iso => iso ? new Date(iso).toLocaleString("sv-SE", { timeZone: tz() }).slice(0, 16).replace(" ", "T") : "";
@@ -56,7 +61,7 @@ function rel(iso) {
   return t === "now" ? "just now" : d > 0 ? `in ${t}` : `${t} ago`;
 }
 const STATUS = { review: "Needs review", planned: "Planned", uploading: "Uploading", scheduled: "Scheduled",
-  published: "Published", failed: "Failed", skipped: "Skipped", ok: "Succeeded", error: "Failed", running: "Running" };
+  published: "Published", private: "Private, no release", failed: "Failed", skipped: "Skipped", ok: "Succeeded", error: "Failed", running: "Running" };
 const status = s => `<span class="dot s-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
 const PALETTE = ["#38BDF8", "#F5A524", "#34D399", "#F472B6", "#A3E635", "#FB7185", "#22D3EE", "#C4B5FD"];
 const chIndex = id => Math.max(0, (S?.channels || []).findIndex(c => c.id === id));
@@ -65,7 +70,7 @@ const chName = id => (S?.channels || []).find(c => c.id === id)?.name || id;
 const chChip = id => `<span class="ch-chip" style="--chc:${chColor(id)}">${esc(chName(id))}</span>`;
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABEL = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
-const ACTIVE = ["review", "planned", "uploading", "scheduled", "failed"];
+const ACTIVE = ["review", "planned", "uploading", "scheduled", "private", "failed"];
 
 const ICON = {
   overview: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
@@ -234,8 +239,8 @@ function renderSidebar() {
 function vOverview() {
   $(".topbar").hidden = true; document.title = "Overview · Nightshift";
   const now = Date.now();
-  const upcoming = S.items.filter(i => ["review", "planned", "uploading", "scheduled"].includes(i.status))
-    .sort((a, b) => (a.publish_at || "").localeCompare(b.publish_at || ""));
+  const upcoming = S.items.filter(i => ["review", "planned", "uploading", "scheduled", "private"].includes(i.status))
+    .sort((a, b) => noRelease(a) - noRelease(b) || (a.publish_at || "").localeCompare(b.publish_at || ""));  // "needs a release" last
   const future = upcoming.filter(i => !i.publish_at || new Date(i.publish_at) > now);
 
   // next 3 days, one row per day (same row style as "Up next")
@@ -253,8 +258,8 @@ function vOverview() {
     <h1 class="h">Coming up <a href="#/schedule">Open schedule →</a></h1>
     ${future.length ? `<div class="rail" data-scroll="rail">${future.slice(0, 12).map(i => `
       <div class="rcard" data-act="item" data-id="${i.id}">
-        <div class="frame">${thumb(i)}<span class="when">${esc(fmtWhen(i.publish_at))}</span>
-          ${["review", "failed"].includes(i.status) ? `<span class="flag tag">${status(i.status)}</span>` : ""}</div>
+        <div class="frame">${thumb(i)}<span class="when">${esc(releaseText(i, true))}</span>
+          ${["review", "failed", "private"].includes(i.status) ? `<span class="flag tag">${status(i.status)}</span>` : ""}</div>
         <div><h3>${esc(i.title)}</h3><p>${esc(chName(i.channel_id))}</p></div>
       </div>`).join("")}</div>`
     : `<div class="rail-empty">Nothing planned yet. New videos show up here as soon as a workflow picks them up.</div>`}
@@ -296,7 +301,7 @@ function vOverview() {
       <div class="songs">${future.slice(0, 8).map(i => `<div class="song" data-act="item" data-id="${i.id}">
         <div class="song-img">${thumb(i)}<div class="overlay">${GLYPH.play}</div></div>
         <div style="min-width:0"><h4>${esc(i.title)}</h4><p>${esc(chName(i.channel_id))}</p></div>
-        <div class="time">${i.publish_at ? `${esc(fmt(i.publish_at, { weekday: "short" }))}<br>${esc(fmtTime(i.publish_at))}` : "now"}</div></div>`).join("")
+        <div class="time">${i.publish_at ? `${esc(fmt(i.publish_at, { weekday: "short" }))}<br>${esc(fmtTime(i.publish_at))}` : esc(noRelease(i) ? cap(i.privacy) : "now")}</div></div>`).join("")
         || `<div class="faint small">Nothing in the pipeline.</div>`}</div>
     </div>
   </aside></div>`;
@@ -323,7 +328,7 @@ function channelState(c) {
 }
 function itemLi(i) {
   return `<li class="click" data-act="item" data-id="${i.id}">
-    <div class="when">${i.publish_at ? `${esc(fmt(i.publish_at, { weekday: "short", day: "numeric" }))}<br>${esc(fmtTime(i.publish_at))}` : "Immediately"}</div>
+    <div class="when">${i.publish_at ? `${esc(fmt(i.publish_at, { weekday: "short", day: "numeric" }))}<br>${esc(fmtTime(i.publish_at))}` : esc(releaseText(i, true))}</div>
     <div class="grow"><div class="title">${esc(i.title)}</div><div class="meta">${chChip(i.channel_id)}</div></div>
     ${status(i.status)}</li>`;
 }
@@ -422,7 +427,7 @@ function vSchedule() {
 const Q_TABS = [["all", "All"], ["attention", "Needs attention"], ["planned", "Planned"], ["scheduled", "Scheduled"], ["published", "Published"], ["skipped", "Skipped"]];
 function qMatch(i, st) {
   if (st === "all") return true;
-  if (st === "attention") return i.status === "review" || i.status === "failed";
+  if (st === "attention") return ["review", "failed", "private"].includes(i.status);
   if (st === "planned") return i.status === "planned" || i.status === "uploading";
   return i.status === st;
 }
@@ -446,7 +451,7 @@ function itemTable(rows, showChannel = true) {
       <td><div class="with-thumb"><div class="song-img">${itemArt(i)}</div><div style="min-width:0">
         <div class="title">${esc(i.title)}</div><div class="sub mono">${esc(i.file)}</div>${i.error ? `<div class="err truncate" style="max-width:520px">${esc(i.error)}</div>` : ""}</div></div></td>
       ${showChannel ? `<td>${chChip(i.channel_id)}</td>` : ""}
-      <td class="nowrap num">${esc(fmtWhen(i.publish_at))}<div class="faint small">${i.publish_at ? esc(rel(i.publish_at)) : ""}</div></td>
+      <td class="nowrap num">${esc(releaseText(i))}<div class="faint small">${i.publish_at ? esc(rel(i.publish_at)) : noRelease(i) ? "won't go public on its own" : ""}</div></td>
       <td>${status(i.status)}${i.status === "uploading" ? `<div class="progress"><div style="width:${Math.round(i.progress * 100)}%"></div></div>` : ""}
         ${i.dry_run && i.video_id ? `<div class="faint small">simulated</div>` : ""}</td></tr>`).join("")}
   </tbody></table>`;
@@ -467,7 +472,7 @@ function renderDrawer() {
   if (["review", "planned"].includes(i.status)) acts.push(a("replan", "Move to next free slot"));
   if (["skipped"].includes(i.status)) acts.push(a("retry", "Plan again"));
   if (editable) acts.push(a("skip", "Skip", "btn-danger"));
-  const movable = i.status === "scheduled" && i.video_id;  // uploaded, not yet released
+  const movable = ["scheduled", "private"].includes(i.status) && i.video_id;  // uploaded, not yet released
   if (movable) acts.push(`<button class="btn btn-primary" data-act="ireschedule" data-id="${i.id}">Change release on YouTube</button>`);
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
@@ -485,7 +490,7 @@ function renderDrawer() {
         ${i.edited ? `<div class="faint small">Edited by hand, so templates won't overwrite it.</div>` : ""}`
       : `${movable ? `<div><label class="l">Release (${esc(tz())})</label><input id="d_pub" type="datetime-local" value="${localInput(i.publish_at)}">
           <div class="faint small">${i.publish_at ? "" : "Currently private without a release time. "}Sets the video to private and publishes it at this time.</div></div>` : ""}
-        <dl class="kvtable"><dt>Release</dt><dd>${esc(fmtWhen(i.publish_at))} ${i.publish_at ? `(${esc(rel(i.publish_at))})` : ""}</dd>
+        <dl class="kvtable"><dt>Release</dt><dd>${esc(releaseText(i))} ${i.publish_at ? `(${esc(rel(i.publish_at))})` : ""}</dd>
           <dt>Playlist</dt><dd class="mono">${esc(i.playlist_id || "–")}</dd><dt>Tags</dt><dd>${esc(i.tags.join(", ") || "–")}</dd></dl>
          <div><label class="l">Description</label><div class="small muted" style="white-space:pre-wrap">${esc(i.description || "–")}</div></div>`}
       <dl class="kvtable">
@@ -544,7 +549,7 @@ function vChannelContent(id) {
     <div class="card stats">
       <div class="stat"><div class="label">Upcoming</div><div class="value">${active.length}</div><div class="hint">planned or scheduled</div></div>
       <div class="stat"><div class="label">Published</div><div class="value">${items.filter(i => i.status === "published").length}</div><div class="hint">by Nightshift</div></div>
-      <div class="stat"><div class="label">Next free slot</div><div class="value" style="font-size:15px;padding-top:5px">${c.next_slots[0] ? esc(fmtWhen(c.next_slots[0])) : "Immediately"}</div></div>
+      <div class="stat"><div class="label">Next free slot</div><div class="value" style="font-size:15px;padding-top:5px">${c.next_slots[0] ? esc(fmtWhen(c.next_slots[0])) : c.privacy !== "public" ? `None, uploads stay ${esc(c.privacy)}` : "Immediately"}</div></div>
       <div class="stat"><div class="label">Release times</div><div class="value" style="font-size:15px;padding-top:5px">${esc((c.schedule.slots || []).join(", ") || "None")}</div><div class="hint">${esc((c.schedule.days || DAYS).length === 7 ? "every day" : (c.schedule.days || []).map(d => DAY_LABEL[d]).join(", "))}</div></div>
     </div>
     <div class="card"><div class="card-head"><h2>Upcoming</h2></div>${itemTable(active, false)}</div>

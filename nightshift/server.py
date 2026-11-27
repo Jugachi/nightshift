@@ -90,7 +90,7 @@ def build_state(e: Engine) -> dict:
             "id": ch.id, "name": ch.name, "handle": ch.handle, "platform": ch.platform,
             "enabled": ch.enabled, "paused": e.paused(ch.id), "dry_run": ch.is_dry_run(cfg),
             "authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch),
-            "require_approval": ch.require_approval,
+            "require_approval": ch.require_approval, "privacy": ch.upload.get("privacy") or "public",
             "sources": [folder_state(s) for s in ch.sources],
             "schedule": ch.schedule, "next_slots": nxt, "counts": counts.get(ch.id, {}),
         })
@@ -109,8 +109,15 @@ def build_state(e: Engine) -> dict:
                    "error,attempts,progress,dry_run,edited,created_at,uploaded_at,moved_to,vars FROM items "
                    "WHERE status NOT IN ('ignored') ORDER BY COALESCE(publish_at, created_at) DESC LIMIT 500")
     for it in items:
+        if not it["publish_at"]:
+            # shortcut: uses the channel's current privacy, not the one at upload time; store it per item if that matters
+            ch = cfg.channels.get(it["channel_id"])
+            it["privacy"] = (ch.upload.get("privacy") if ch else None) or "public"
         if it["status"] == "scheduled" and it["publish_at"] and parse_iso(it["publish_at"]) <= now:
             it["status"] = "published"
+        elif it["status"] == "scheduled" and not it["publish_at"]:
+            # no release time: public is live now, private/unlisted stays that way until someone acts
+            it["status"] = "published" if it["privacy"] == "public" else "private"
         it["tags"] = json.loads(it["tags"] or "[]")
         it["vars"] = json.loads(it["vars"] or "{}")
         it["file"] = Path(it["source_path"]).name
