@@ -55,6 +55,7 @@ _pending_flows: dict[str, tuple] = {}  # state -> (flow, channel_id, created)
 
 
 def start_web_auth(cfg, channel, redirect_uri: str) -> str:
+    """channel=None: connect first, the channel is created from the account in the callback."""
     from google_auth_oauthlib.flow import Flow
 
     if not cfg.client_secrets.exists():
@@ -67,27 +68,31 @@ def start_web_auth(cfg, channel, redirect_uri: str) -> str:
     for s, (_, _, t) in list(_pending_flows.items()):
         if now - t > 900:
             _pending_flows.pop(s, None)
-    _pending_flows[state] = (flow, channel.id, now)
+    _pending_flows[state] = (flow, channel.id if channel else None, now)
     return url
 
 
-def finish_web_auth(cfg, state: str, code: str) -> tuple[str, dict]:
+def finish_web_auth(cfg, state: str, code: str) -> tuple[str | None, object]:
+    """Returns (channel id or None for connect-first, credentials). Caller saves them."""
     if state not in _pending_flows:
         raise NotAuthorized("Login expired or unknown – start again from the dashboard.")
     flow, ch_id, _ = _pending_flows.pop(state)
     flow.fetch_token(code=code)
-    return ch_id, save_credentials(cfg, cfg.channels[ch_id], flow.credentials)
+    return ch_id, flow.credentials
 
 
-def save_credentials(cfg, channel, creds) -> dict:
-    cfg.tokens_dir.mkdir(parents=True, exist_ok=True)
-    token_file(cfg, channel).write_text(creds.to_json(), encoding="utf-8")
-    yt = _build(creds)
-    resp = yt.channels().list(part="snippet", mine=True).execute()
+def fetch_info(creds) -> dict:
+    resp = _build(creds).channels().list(part="snippet", mine=True).execute()
     items = resp.get("items", [])
-    info = {"channel_id": items[0]["id"], "title": items[0]["snippet"]["title"],
+    return {"channel_id": items[0]["id"], "title": items[0]["snippet"]["title"],
             "custom_url": items[0]["snippet"].get("customUrl", ""),
             "avatar": ((items[0]["snippet"].get("thumbnails") or {}).get("medium") or {}).get("url", "")} if items else {}
+
+
+def save_credentials(cfg, channel, creds, info: dict | None = None) -> dict:
+    cfg.tokens_dir.mkdir(parents=True, exist_ok=True)
+    token_file(cfg, channel).write_text(creds.to_json(), encoding="utf-8")
+    info = info if info is not None else fetch_info(creds)
     token_file(cfg, channel).with_suffix(".info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return info
 

@@ -182,7 +182,8 @@ async function render(opts = {}) {
   else if (p === "activity") swapHTML(view, vActivity(), opts.tick);
   else if (p === "workflows" && !a) swapHTML(view, vWorkflows(), opts.tick);
   else if (p === "workflows") { initWorkflowEditor(a === "new" ? null : a); swapHTML(view, vWorkflowEditor(), opts.tick); }
-  else if (p === "channels" && a === "new") { initChannelEditor(null); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
+  else if (p === "channels" && a === "new" && b === "manual") { initChannelEditor(null); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
+  else if (p === "channels" && a === "new") swapHTML(view, vChannelNew(), opts.tick);
   else if (p === "channel" && S.channels.some(c => c.id === a)) {
     if (b === "settings") { initChannelEditor(a); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
     else if (b === "connection") swapHTML(view, vChannelConnection(a), opts.tick);
@@ -685,6 +686,26 @@ function errorBox() {
 function modeTabs() {
   return `<div class="tabs" style="margin-bottom:16px"><button class="${editor.mode === "form" ? "on" : ""}" data-act="ed-mode" data-m="form">Form</button>
     <button class="${editor.mode === "yaml" ? "on" : ""}" data-act="ed-mode" data-m="yaml">YAML</button></div>`;
+}
+
+/* ------------------------------------------- add channel: connect first */
+const PLATFORMS = [
+  { id: "youtube", name: "YouTube", text: "Sign in with Google and pick the channel. Name, handle and avatar are filled in for you." },
+  { id: "tiktok", name: "TikTok", soon: true }, { id: "instagram", name: "Instagram", soon: true },
+];
+function vChannelNew() {
+  setTop("Add channel", "Connect an account first; folders, release times and rules come after");
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const ready = !!C?.client_secret;
+  return `<div class="card"><div class="card-body" style="display:grid;gap:12px">
+    ${!ready ? `<div class="notice">First add your Google OAuth client file in <a href="#/settings">Settings → Google API</a>.</div>` : ""}
+    ${!local ? `<div class="notice">Google only allows signing in from <code>http://localhost</code>. Open this page through an SSH tunnel
+      (<code>ssh -L ${location.port || 80}:localhost:${location.port || 80} server</code>) at <code>http://localhost:${location.port}/#/channels/new</code>.</div>` : ""}
+    ${PLATFORMS.map(p => `<div class="sub-card"><div class="head">${esc(p.name)}${p.soon ? ` <span class="faint small">coming soon</span>` : ""}
+      <div class="right">${p.soon ? "" : `<button class="btn btn-primary" data-act="auth" data-id="_new" ${ready && local ? "" : "disabled"}>Connect ${esc(p.name)}</button>`}</div></div>
+      ${p.text ? `<div class="muted small">${esc(p.text)}</div>` : ""}</div>`).join("")}
+    <div class="faint small">No account to connect yet, e.g. for test mode? <a href="#/channels/new/manual">Set up a channel by hand</a>.</div>
+  </div></div>`;
 }
 
 /* --------------------------------------------------------- channel editor */

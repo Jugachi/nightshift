@@ -60,7 +60,7 @@ mkdir -p testdata/recordings && touch "testdata/recordings/2026-01-01 20-00-00.m
 | **Schedule** | Today / Week / Month views of every release |
 | **Queue** | Every video: edit title, description, tags, playlist and release time; approve, hold, move, retry, skip |
 | **Activity** | Log, workflow runs, clipper results (retry) |
-| **Channels** | Create and edit channels with a live preview of the generated title and description; connect YouTube; list playlists |
+| **Channels** | Add a channel by connecting its account, then edit it with a live preview of the generated title and description; connect YouTube; list playlists |
 | **Workflows** | Triggers (fixed times, interval, new finished files), steps, optional after-run command |
 | **Settings** | Timezone, test mode, folder shortcuts, Google OAuth client, which channels this machine handles |
 
@@ -78,8 +78,10 @@ an empty placeholder.
    OAuth consent screen (External, add yourself as a test user) and create an OAuth client of type
    **Desktop app**.
 2. Dashboard → **Settings → Google API**: upload the downloaded JSON file.
-3. For each channel: **YouTube connection → Connect**. In Google's account picker, choose the matching
-   channel or brand account. (CLI alternative: `python -m nightshift auth <channel-id>`.)
+3. **Add channel → YouTube → Connect**. In Google's account picker, choose the channel or brand account.
+   Nightshift creates the channel from it (name, handle, channel ID; uploads private, no folders yet), then
+   you add source folders, release times and rules. Existing channels: **YouTube connection → Connect**.
+   (CLI alternative: `python -m nightshift auth <channel-id>`.)
 4. Copy playlist IDs from the connection tab into the channel's playlist field or rules.
 5. Run `python -m nightshift baseline` so existing old files are **not** uploaded (or set *Ignore files before*).
 6. Switch off **test mode** in Settings.

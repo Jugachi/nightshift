@@ -138,11 +138,13 @@ def build_state(e: Engine) -> dict:
     }
 
 
-def _page(title: str, msg: str, ok: bool) -> bytes:
+def _page(title: str, msg: str, ok: bool, goto: str = "") -> bytes:
+    """goto: dashboard route (#/...) the opener window switches to before this popup closes."""
+    g = json.dumps(goto)
     return f"""<!doctype html><meta charset="utf-8"><title>{html.escape(title)}</title>
 <link rel="stylesheet" href="/app.css"><body class="plain"><div class="notice {'ok' if ok else 'bad'}">
-<h1>{html.escape(title)}</h1><p>{html.escape(msg)}</p><p><a href="/">Back to the dashboard</a></p></div>
-<script>setTimeout(()=>{{ if (window.opener) window.close(); }}, 2500)</script>""".encode()
+<h1>{html.escape(title)}</h1><p>{html.escape(msg)}</p><p><a href="/{html.escape(goto)}">Back to the dashboard</a></p></div>
+<script>setTimeout(()=>{{ if (window.opener) {{ if ({g}) window.opener.location.hash = {g}; window.close(); }} }}, 2500)</script>""".encode()
 
 
 def make_handler(engine: Engine):
@@ -183,8 +185,20 @@ def make_handler(engine: Engine):
                 if q.get("error"):
                     return self._send(400, _page("Login cancelled", q["error"], False), "text/html; charset=utf-8")
                 try:
-                    ch_id, info = youtube.finish_web_auth(engine.cfg, q.get("state", ""), q.get("code", ""))
+                    ch_id, creds = youtube.finish_web_auth(engine.cfg, q.get("state", ""), q.get("code", ""))
+                    if ch_id is None:  # connect-first: create the channel from the account
+                        info = youtube.fetch_info(creds)
+                        ch_id, created = store.channel_from_youtube(engine.cfg, info)
+                        ch = engine.cfg.channels[ch_id]
+                        youtube.save_credentials(engine.cfg, ch, creds, info)
+                        engine.log("info", ch_id, f"{'Added' if created else 'Reconnected'} YouTube channel {info.get('title')} ({info.get('custom_url')})")
+                        msg = (f"“{info.get('title')}” was added. Next: choose its source folders and release times."
+                               if created else f"“{info.get('title')}” was already set up as {ch.name}, so it was reconnected.")
+                        return self._send(200, _page("Channel added" if created else "Channel reconnected", msg, True,
+                                                     f"#/channel/{ch_id}/settings" if created else f"#/channel/{ch_id}"),
+                                          "text/html; charset=utf-8")
                     ch = engine.cfg.channels[ch_id]
+                    info = youtube.save_credentials(engine.cfg, ch, creds)
                     msg = f"{ch.name} is now connected to the YouTube channel “{info.get('title')}” ({info.get('custom_url')})."
                     if ch.handle and info.get("custom_url", "").lower() != ch.handle.lower():
                         msg += f" Warning: expected {ch.handle} – if this is the wrong channel, connect again and pick the right one."
@@ -252,7 +266,9 @@ def make_handler(engine: Engine):
                     if host not in ("localhost", "127.0.0.1"):
                         raise ValueError("Google only allows the login from http://localhost. Open the dashboard via "
                                          f"http://localhost:{cfg.port} (from another PC: ssh -L {cfg.port}:localhost:{cfg.port} <server>).")
-                    url = youtube.start_web_auth(cfg, cfg.channels[ch_id], f"http://{self.headers['Host']}/oauth/callback")
+                    # "_new": connect first, the channel is created from the account afterwards
+                    ch = None if ch_id == "_new" else cfg.channels[ch_id]
+                    url = youtube.start_web_auth(cfg, ch, f"http://{self.headers['Host']}/oauth/callback")
                     return {"url": url}
                 case ["api", "channels", ch_id, "playlists"]:
                     return youtube.list_playlists(cfg, cfg.channels[ch_id])

@@ -235,6 +235,32 @@ def save_channel(cfg, data: dict | None = None, text: str | None = None, origina
     return cid
 
 
+def channel_from_youtube(cfg, info: dict) -> tuple[str, bool]:
+    """Connect-first: find the channel for this YouTube account or create it. Returns (id, created)."""
+    from . import youtube
+    if not info.get("channel_id"):
+        raise ValidationError(["This Google account has no YouTube channel. Pick the channel (or brand account) in Google's account picker."])
+    for ch in cfg.channels.values():
+        known = ch.raw.get("youtube_channel_id") or (youtube.token_info(cfg, ch) or {}).get("channel_id")
+        if known == info["channel_id"]:
+            return ch.id, False  # already set up -> just reconnect it
+    base = re.sub(r"[^a-z0-9_-]+", "-", (info.get("custom_url") or info.get("title") or "youtube").lower().lstrip("@")).strip("-_")[:40] or "youtube"
+    cid, n = base, 2
+    while cid in cfg.channels or (_channels_dir(cfg) / f"{cid}.yaml").exists():
+        cid, n = f"{base}-{n}", n + 1
+    # safe defaults: no folders and private uploads, so nothing goes public before it's configured
+    save_channel(cfg, {"id": cid, "name": info.get("title") or cid, "handle": info.get("custom_url", ""),
+                       "youtube_channel_id": info["channel_id"], "platform": "youtube", "enabled": True,
+                       "require_approval": False, "sources": [], "schedule": {},
+                       "upload": {"privacy": "private", "category_id": "20", "made_for_kids": False},
+                       "metadata": {"title_template": "{stem}", "description_template": ""}})
+    raw = _raw(cfg)
+    if isinstance(raw.get("channels_enabled"), list) and cid not in raw["channels_enabled"]:
+        raw["channels_enabled"].append(cid)  # this machine's allow-list would otherwise disable it
+        _save_config_raw(cfg, raw)
+    return cid, True
+
+
 def delete_channel(cfg, cid: str):
     ch = cfg.channels[cid]
     _write_validated(cfg, ch.file, "", delete=True)
