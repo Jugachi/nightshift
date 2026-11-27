@@ -64,7 +64,7 @@ code { background: rgb(255 255 255 / .08); padding: 1px 5px; border-radius: 5px;
   border-right: 1px solid var(--frame); user-select: none;
 }
 .brand { display: grid; justify-items: center; gap: 10px; padding: 0 6px 22px; text-align: center; }
-.brand-logo { width: 46px; height: 32px; flex: none; }
+.brand-logo { width: 36px; height: 36px; flex: none; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 12px 22px; justify-items: initial; text-align: left; }
 .brand > div { display: grid; } .brand span { margin-top: 0 !important; }
 .brand b { font-size: 16px; font-weight: 700; } .brand span { font-size: 12px; color: var(--text-3); margin-top: -8px; }
@@ -425,3 +425,13 @@ body.plain h1 { font-size: 20px; margin: 0 0 6px; }
 
 a:not(.btn):not(.pill):not(.avatar):not(.brand):not([class*=nav]) { color: inherit; }
 .h a:hover, .help a, .notice a:not(.btn), .faint a { color: var(--sky); }
+
+/* clips page */
+.clip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; padding: 16px; }
+.clip-card { display: grid; gap: 10px; align-content: start; }
+.clip-card video { width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 12px; border: 1px solid var(--line); }
+.clip-meta { display: grid; gap: 6px; } .clip-meta .btn { justify-self: start; }
+.clip-foot { display: grid; gap: 10px; padding: 0 16px 16px; } .clip-foot summary { cursor: pointer; color: var(--text-2); }
+.score { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); }
+.score.hi { color: #052e1c; background: var(--green); } .score.ok { color: #3b2503; background: var(--amber); } .score.lo { color: #fecaca; background: rgb(248 113 113 / .2); }
+.report { white-space: pre-wrap; font: 12.5px/1.5 var(--mono); max-height: 420px; overflow: auto; background: var(--panel); padding: 12px; border-radius: 10px; margin: 8px 0 0; }

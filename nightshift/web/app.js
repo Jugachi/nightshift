@@ -8,6 +8,7 @@ const clone = o => JSON.parse(JSON.stringify(o ?? null));
 
 let S = null;            // live state  (/api/state)
 let C = null;            // config      (/api/config)
+let CL = null, CLat = 0; // clipper results (/api/clips), loaded on the Clips page
 let editor = null;       // { kind, key, M, isNew, dirty, mode, preview, errors }
 let drawerItem = null;
 const ui = { qStatus: "all", qChannel: "", qSearch: "", week: 0, day: 0, month: 0, sched: localStorage.getItem("nightshift.sched") || "week", hidden: new Set(), actTab: "events", level: "" };
@@ -77,6 +78,7 @@ const ICON = {
   schedule: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   queue: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  clips: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/>',
   workflows: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 3 3v6.5M6 8.5V18h9.5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
 };
@@ -180,6 +182,7 @@ async function render(opts = {}) {
   else if (p === "schedule") swapHTML(view, vSchedule(), opts.tick);
   else if (p === "queue") swapHTML(view, vQueue(), opts.tick);
   else if (p === "activity") swapHTML(view, vActivity(), opts.tick);
+  else if (p === "clips") { await loadClips(); swapHTML(view, vClips(), opts.tick); }
   else if (p === "workflows" && !a) swapHTML(view, vWorkflows(), opts.tick);
   else if (p === "workflows") { initWorkflowEditor(a === "new" ? null : a); swapHTML(view, vWorkflowEditor(), opts.tick); }
   else if (p === "channels" && a === "new" && b === "manual") { initChannelEditor(null); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
@@ -211,12 +214,13 @@ function renderSidebar() {
   const b = S.busy;
   $("#sidebar").innerHTML = `
     <a class="brand" href="#/overview" style="text-decoration:none">
-      <svg class="brand-logo" viewBox="0 0 46 32" aria-hidden="true"><rect width="46" height="32" rx="9" fill="#ff0033"/><path d="M18.5 9.5v13l11-6.5z" fill="#fff"/></svg><div><b>Nightshift</b><span>${S.channels.length} channel${S.channels.length === 1 ? "" : "s"}</span></div></a>
+      <img class="brand-logo" src="/logo.svg" alt=""><div><b>Nightshift</b><span>${S.channels.length} channel${S.channels.length === 1 ? "" : "s"}</span></div></a>
     <nav class="nav">
       ${link("overview", "Overview", "overview", p === "overview")}
       ${link("schedule", "Schedule", "schedule", p === "schedule")}
       ${link("queue", "Queue", "queue", p === "queue", attention ? `<span class="count warn">${attention}</span>` : "")}
       ${link("activity", "Activity", "activity", p === "activity")}
+      ${S.clipper ? link("clips", "Clips", "clips", p === "clips") : ""}
     </nav>
     <div class="nav-label"><span>Channels</span><button title="Add channel" onclick="location.hash='#/channels/new'">+</button></div>
     <nav class="nav">
@@ -506,6 +510,52 @@ function renderDrawer() {
     </div>
     <div class="drawer-foot">${acts.join("") || `<span class="faint small">Nothing to change. This video is already on YouTube.</span>`}</div>
   </aside>`, true);
+}
+
+/* ----------------------------------------------------------------- clips */
+async function loadClips() {
+  if (CL && Date.now() - CLat < 15000) return;  // folder listing on the NAS: not on every 5 s tick
+  try { CL = await get("/api/clips"); CLat = Date.now(); } catch { CL = CL || { runs: [] }; }
+}
+const RUN_STATE = { done: ["ok", "Finished"], running: ["running", "Clipper is working on it"], failed: ["failed", "Clipper failed"], waiting: ["planned", "Waiting"] };
+const fmtSec = s => s == null ? "" : `${Math.floor(s / 3600)}:${String(Math.floor(s / 60 % 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const scoreBadge = s => s == null ? "" : `<span class="score ${s >= 8 ? "hi" : s >= 7 ? "ok" : "lo"}" title="Clipper's own score">${esc(s)}/10</span>`;
+function clipCard(c) {
+  const m = c.meta || {}, it = c.item_id && S.items.find(x => x.id === c.item_id);
+  return `<div class="clip-card">
+    <video src="${esc(c.url)}" controls preload="metadata" playsinline></video>
+    <div class="clip-meta">
+      <div class="row" style="gap:8px;flex-wrap:wrap">${scoreBadge(m.critique?.score)}${it ? status(it.status) : `<span class="faint small">${c.meta ? "not picked up yet" : "no metadata"}</span>`}</div>
+      <b>${esc(m.title || c.name)}</b>
+      ${m.critique?.hook ? `<div class="small muted">${esc(m.critique.hook)}</div>` : ""}
+      ${m.start != null ? `<div class="faint small num">from ${fmtSec(m.start)} to ${fmtSec(m.end)}</div>` : ""}
+      ${m.description || m.critique?.notes ? `<details><summary class="small">Description and critique</summary>
+        ${m.description ? `<div class="small" style="white-space:pre-wrap;margin-top:6px">${esc(m.description)}</div>` : ""}
+        ${m.critique?.notes ? `<div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(m.critique.notes)}</div>` : ""}</details>` : ""}
+      ${it ? `<button class="btn btn-sm" data-act="item" data-id="${it.id}">${it.status === "review" ? "Review and approve" : "Open"}</button>` : ""}
+    </div></div>`;
+}
+function clipRun(r) {
+  const kept = r.clips.filter(c => c.meta), cands = r.summary?.candidates || [];
+  const rejected = cands.filter(c => !c.kept);
+  const [st, label] = RUN_STATE[r.state] || RUN_STATE.waiting;
+  const sheet = id => r.sheets.includes(`${id}.jpg`) ? `<a href="${esc(r.base)}_work/${encodeURIComponent(id)}.jpg" target="_blank" rel="noopener">frames</a>` : "";
+  return `<div class="card"><div class="card-head"><h2 class="truncate">${esc(r.name)}</h2>
+      <div class="right row" style="gap:12px"><span class="small muted">${kept.length} kept${cands.length ? ` · ${rejected.length} rejected` : ""} · ${esc(fmtWhen(r.mtime))}</span>${status(st).replace(/>[^<]*<\/span>$/, `>${esc(label)}</span>`)}</div></div>
+    ${r.error ? `<div class="notice bad" style="margin:0 16px 12px"><pre class="mono small" style="white-space:pre-wrap;margin:0">${esc(r.error.slice(-1200))}</pre></div>` : ""}
+    ${kept.length ? `<div class="clip-grid">${kept.map(clipCard).join("")}</div>`
+      : `<div class="empty">${r.state === "done" ? "No clip passed the critique for this recording" : r.state === "running" ? "Clips appear here as soon as they're finished" : "Nothing yet"}</div>`}
+    <div class="clip-foot">
+      ${rejected.length ? `<details><summary>Rejected moments (${rejected.length})</summary><table class="t"><thead><tr><th>Moment</th><th>Time</th><th>Score</th><th>Why not</th><th></th></tr></thead><tbody>
+        ${rejected.map(c => `<tr><td class="mono small">${esc(c.id || "")}</td><td class="nowrap num small">${fmtSec(c.start)} to ${fmtSec(c.end)}</td><td>${scoreBadge(c.score)}</td><td class="small">${esc(c.reason || "")}</td><td class="small">${sheet(c.id)}</td></tr>`).join("")}</tbody></table></details>` : ""}
+      ${r.summary_md ? `<details><summary>Clipper report</summary><pre class="report">${esc(r.summary_md)}</pre></details>` : ""}
+      ${r.log ? `<a class="small" href="${esc(r.base)}_claude.log" target="_blank" rel="noopener">Full clipper log</a>` : ""}
+    </div></div>`;
+}
+function vClips() {
+  setTop("Clips", "What the clipper made from each recording, with its own critique");
+  if (!CL) return `<div class="empty">Loading…</div>`;
+  return CL.runs.map(clipRun).join("") || `<div class="empty">No recording has been clipped yet. The clipper's output folders show up here.</div>`;
 }
 
 /* -------------------------------------------------------------- activity */
@@ -1183,7 +1233,8 @@ async function tick() {
   const [p, a, b] = route();
   const isEditor = p === "settings" || p === "channels" || (p === "workflows" && a) || (p === "channel" && b === "settings");
   const typing = document.activeElement && $("#view").contains(document.activeElement) && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-  if (!isEditor && !typing && !(p === "channel" && b === "connection" && $("#playlists table"))) {
+  const watching = p === "clips" && $$("#view video").some(v => !v.paused);  // don't restart a playing clip
+  if (!isEditor && !typing && !watching && !(p === "channel" && b === "connection" && $("#playlists table"))) {
     const y = window.scrollY, rows = Object.fromEntries($$("[data-scroll]").map(el => [el.dataset.scroll, el.scrollLeft]));
     await render({ tick: true });
     window.scrollTo(0, y);

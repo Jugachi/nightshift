@@ -6,7 +6,8 @@ import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+import re
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import demo, planner, store, youtube
 from .db import iso, parse_iso, utcnow
@@ -25,6 +26,65 @@ def static_file(url_path: str) -> tuple[bytes, str] | None:
     if not f.is_relative_to(WEB) or not f.is_file() or f.suffix.lower() not in TYPES:
         return None
     return f.read_bytes(), TYPES[f.suffix.lower()]
+
+
+CLIP_TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".png": "image/png", ".json": "application/json",
+              ".md": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8"}
+
+
+def clip_roots(cfg) -> list[Path]:
+    """Output folders of command steps (the clipper). Each subfolder = one processed recording."""
+    roots = []
+    for wf in cfg.workflows.values():
+        for s in wf.get("steps", []):
+            if s.get("type") == "command" and s.get("output_dir"):
+                p = cfg.expand_path(s["output_dir"])
+                if p not in roots:
+                    roots.append(p)
+    return roots
+
+
+def clips_payload(e: Engine) -> dict:
+    """Clipper results per recording: kept clips (+ sidecar), the clipper's own summary, run state."""
+    items = {r["source_path"]: r["id"] for r in e.db.q("SELECT id, source_path FROM items")}
+    failed = {Path(r["path"]).stem: r["output"] for r in e.db.q("SELECT path, output FROM processed WHERE status='failed'")}
+
+    def read(p: Path, limit: int = 20000):
+        try:
+            return p.read_text(encoding="utf-8", errors="replace")[:limit] if p.is_file() else None
+        except OSError:
+            return None
+
+    runs = []
+    for ri, root in enumerate(clip_roots(e.cfg)):
+        if not root.is_dir():
+            continue
+        dirs = sorted((d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")),
+                      key=lambda d: d.stat().st_mtime, reverse=True)[:60]
+        for d in dirs:
+            base = f"/clipfile/{ri}/{quote(d.name)}/"
+            clips = []
+            for f in sorted(d.glob("*.mp4")):
+                meta = read(f.with_suffix(".json"))
+                try:
+                    meta = json.loads(meta) if meta else None
+                except ValueError:
+                    meta = None
+                clips.append({"name": f.name, "url": base + quote(f.name), "size": f.stat().st_size,
+                              "meta": meta, "item_id": items.get(str(f))})
+            summary = read(d / "_summary.json")
+            try:
+                summary = json.loads(summary) if summary else None
+            except ValueError:
+                summary = None
+            md_text = read(d / "_summary.md")
+            log = (d / "_claude.log").is_file()
+            state = "done" if md_text else "failed" if d.name in failed else "running" if log else "waiting"
+            runs.append({"name": d.name, "base": base, "mtime": iso(datetime.fromtimestamp(d.stat().st_mtime).astimezone()),
+                         "state": state, "error": failed.get(d.name) if state == "failed" else None,
+                         "clips": clips, "summary": summary, "summary_md": md_text, "log": log,
+                         "sheets": sorted(p.name for p in (d / "_work").glob("*.jpg")) if (d / "_work").is_dir() else []})
+    return {"runs": runs}
 
 
 _thumb_cache: dict[str, tuple[float, str | None]] = {}
@@ -130,6 +190,7 @@ def build_state(e: Engine) -> dict:
         "quota": {"uploads_24h": e.uploads_last_24h(), "limit": cfg.daily_upload_limit},
         "busy": e.busy(), "on_finish_disabled": e.db.get_setting("on_finish_disabled", False),
         "demo": {"loaded": demo.is_loaded(e), "live": bool(getattr(e, "_demo_live", False))},
+        "clipper": bool(clip_roots(cfg)),
         "channels": channels, "workflows": workflows, "items": items,
         "recordings": e.db.q("SELECT step_key,path,status,ts,output FROM processed WHERE output!='baseline' "
                              "ORDER BY ts DESC LIMIT 50"),
@@ -152,6 +213,38 @@ def make_handler(engine: Engine):
         def log_message(self, *a):
             pass
 
+        def _send_file(self, f: Path, ctype: str):
+            """Stream a file with HTTP Range support (video seeking), 1 MB at a time."""
+            size = f.stat().st_size
+            start, end, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            if m and (m[1] or m[2]):
+                start, end = (int(m[1]), int(m[2]) if m[2] else size - 1) if m[1] else (max(0, size - int(m[2])), size - 1)
+                end, code = min(end, size - 1), 206
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-cache")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            try:
+                with f.open("rb") as fh:
+                    fh.seek(start)
+                    left = end - start + 1
+                    while left > 0 and (chunk := fh.read(min(1 << 20, left))):
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # player seeked away or closed the page
+
         def _send(self, code: int, body, ctype="application/json", cache: str = "no-store"):
             data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
             self.send_response(code)
@@ -163,11 +256,21 @@ def make_handler(engine: Engine):
 
         def do_GET(self):
             u = urlparse(self.path)
-            if not u.path.startswith(("/api/", "/oauth/", "/thumb/")):
+            if not u.path.startswith(("/api/", "/oauth/", "/thumb/", "/clipfile/")):
                 hit = static_file(u.path)
                 if not hit:
                     return self._send(404, {"error": "not found"})
                 return self._send(200, *hit, cache="max-age=604800, immutable" if u.path.startswith("/fonts/") else "no-cache")
+            if u.path.startswith("/clipfile/"):  # only files inside a clipper output folder
+                idx, _, rel = unquote(u.path[len("/clipfile/"):]).partition("/")
+                roots = clip_roots(engine.cfg)
+                if not idx.isdigit() or int(idx) >= len(roots):
+                    return self._send(404, {"error": "not found"})
+                root = roots[int(idx)].resolve()
+                f = (root / rel).resolve()
+                if not f.is_relative_to(root) or not f.is_file() or f.suffix.lower() not in CLIP_TYPES:
+                    return self._send(404, {"error": "not found"})
+                return self._send_file(f, CLIP_TYPES[f.suffix.lower()])
             if u.path.startswith("/thumb/"):
                 row = engine.db.one("SELECT source_path, moved_to FROM items WHERE id=?", (int(u.path[7:] or 0),)) \
                     if u.path[7:].isdigit() else None
@@ -178,6 +281,8 @@ def make_handler(engine: Engine):
                                   cache="private, max-age=86400, immutable")  # URL carries ?v=<version>
             if u.path == "/api/state":
                 return self._send(200, build_state(engine))
+            if u.path == "/api/clips":
+                return self._send(200, clips_payload(engine))
             if u.path == "/api/config":
                 return self._send(200, store.config_payload(engine.cfg))
             if u.path == "/oauth/callback":
