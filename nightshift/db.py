@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS items(
   progress REAL DEFAULT 0,
   dry_run INTEGER DEFAULT 0,
   created_at TEXT, updated_at TEXT, uploaded_at TEXT,
+  moved_to TEXT,                 -- where the source file went after upload (source.move_to)
   UNIQUE(channel_id, source_path)
 );
 CREATE TABLE IF NOT EXISTS processed(
@@ -66,6 +67,9 @@ class DB:
         with self.lock:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.executescript(SCHEMA)
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(items)")}
+            if "moved_to" not in cols:  # databases created before move_to existed
+                self.conn.execute("ALTER TABLE items ADD COLUMN moved_to TEXT")
             self.conn.commit()
 
     def q(self, sql: str, args=()) -> list[dict]:

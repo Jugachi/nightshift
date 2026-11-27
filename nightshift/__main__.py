@@ -62,7 +62,9 @@ def main(argv=None):
         e = Engine(cfg)
         ch = cfg.channels[a.channel]
         f = Path(a.file).resolve()
-        src = next((s for s in ch.sources if s["path"] in f.parents), ch.sources[0] if ch.sources else {})
+        if not f.is_file():
+            sys.exit(f"File not found: {f}")
+        src =next((s for s in ch.sources if s["path"] in f.parents), ch.sources[0] if ch.sources else {})
         r = e.enqueue(ch, f, src, preview=True)
         if r.get("skip"):
             print("-> skipped by rule"); return

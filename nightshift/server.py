@@ -57,6 +57,24 @@ def thumb_version(path: str) -> int:
         return 0
 
 
+def _files(folder: Path, src: dict) -> list[dict]:
+    from .engine import list_files
+    try:
+        fs = list_files(folder, src.get("patterns"))[-200:]
+        return [{"path": str(f), "name": f.name, "size": (st := f.stat()).st_size, "mtime": iso(datetime.fromtimestamp(st.st_mtime).astimezone())}
+                for f in reversed(fs)]
+    except OSError:
+        return []
+
+
+def folder_state(s: dict) -> dict:
+    """Files currently in a source folder (and its move_to folder) for the channel's Folder tab."""
+    mv = s.get("move_to")
+    return {"path": str(s["path"]), "ok": s["path"].is_dir(), "move_to": str(mv) if mv else None,
+            "settle_seconds": s.get("settle_seconds"), "files": _files(s["path"], s),
+            "moved": _files(mv, s) if mv else []}
+
+
 def build_state(e: Engine) -> dict:
     cfg, now = e.cfg, utcnow()
     counts = {}
@@ -73,7 +91,7 @@ def build_state(e: Engine) -> dict:
             "enabled": ch.enabled, "paused": e.paused(ch.id), "dry_run": ch.is_dry_run(cfg),
             "authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch),
             "require_approval": ch.require_approval,
-            "sources": [{"path": str(s["path"]), "ok": s["path"].is_dir()} for s in ch.sources],
+            "sources": [folder_state(s) for s in ch.sources],
             "schedule": ch.schedule, "next_slots": nxt, "counts": counts.get(ch.id, {}),
         })
     workflows = []
@@ -88,7 +106,7 @@ def build_state(e: Engine) -> dict:
             "on_finish": (wf.get("on_finish") or {}).get("command"),
         })
     items = e.db.q("SELECT id,channel_id,source_path,status,title,description,tags,playlist_id,publish_at,video_id,"
-                   "error,attempts,progress,dry_run,edited,created_at,uploaded_at,vars FROM items "
+                   "error,attempts,progress,dry_run,edited,created_at,uploaded_at,moved_to,vars FROM items "
                    "WHERE status NOT IN ('ignored') ORDER BY COALESCE(publish_at, created_at) DESC LIMIT 500")
     for it in items:
         if it["status"] == "scheduled" and it["publish_at"] and parse_iso(it["publish_at"]) <= now:
@@ -96,7 +114,7 @@ def build_state(e: Engine) -> dict:
         it["tags"] = json.loads(it["tags"] or "[]")
         it["vars"] = json.loads(it["vars"] or "{}")
         it["file"] = Path(it["source_path"]).name
-        local = it["status"] != "skipped" and thumb_for(e, it["id"], it["source_path"])
+        local = it["status"] != "skipped" and thumb_for(e, it["id"], it["moved_to"] or it["source_path"])
         it["thumb"] = (f"/thumb/{it['id']}?v={thumb_version(local)}" if local else
                        f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"] else None)
     return {
@@ -142,9 +160,9 @@ def make_handler(engine: Engine):
                     return self._send(404, {"error": "not found"})
                 return self._send(200, *hit, cache="max-age=604800, immutable" if u.path.startswith("/fonts/") else "no-cache")
             if u.path.startswith("/thumb/"):
-                row = engine.db.one("SELECT source_path FROM items WHERE id=?", (int(u.path[7:] or 0),)) \
+                row = engine.db.one("SELECT source_path, moved_to FROM items WHERE id=?", (int(u.path[7:] or 0),)) \
                     if u.path[7:].isdigit() else None
-                t = thumb_for(engine, int(u.path[7:]), row["source_path"]) if row else None
+                t = thumb_for(engine, int(u.path[7:]), row["moved_to"] or row["source_path"]) if row else None
                 if not t:
                     return self._send(404, {"error": "no thumbnail"})
                 return self._send(200, Path(t).read_bytes(), TYPES.get(Path(t).suffix.lower(), "image/jpeg"),

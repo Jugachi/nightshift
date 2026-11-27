@@ -181,6 +181,7 @@ async function render(opts = {}) {
   else if (p === "channel" && S.channels.some(c => c.id === a)) {
     if (b === "settings") { initChannelEditor(a); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
     else if (b === "connection") swapHTML(view, vChannelConnection(a), opts.tick);
+    else if (b === "folder") swapHTML(view, vChannelFolder(a), opts.tick);
     else swapHTML(view, vChannelContent(a), opts.tick);
   }
   else if (p === "settings") { initSettingsEditor(); swapHTML(view, vSettings(), opts.tick); }
@@ -485,6 +486,7 @@ function renderDrawer() {
          <div><label class="l">Description</label><div class="small muted" style="white-space:pre-wrap">${esc(i.description || "–")}</div></div>`}
       <dl class="kvtable">
         <dt>File</dt><dd class="mono">${esc(i.source_path)}</dd>
+        ${i.moved_to ? `<dt>Moved to</dt><dd class="mono">${esc(i.moved_to)}</dd>` : ""}
         <dt>Video</dt><dd>${i.video_id ? (i.dry_run ? `<span class="mono">${esc(i.video_id)}</span> <span class="faint">(simulated)</span>` : `<a href="https://studio.youtube.com/video/${esc(i.video_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio ↗</a>`) : "not uploaded yet"}</dd>
         <dt>Picked up</dt><dd>${esc(fmtWhen(i.created_at))}</dd>
         ${i.uploaded_at ? `<dt>Uploaded</dt><dd>${esc(fmtWhen(i.uploaded_at))}</dd>` : ""}
@@ -521,7 +523,7 @@ function vActivity() {
 /* ------------------------------------------------------------- channels */
 function channelTabs(id, on) {
   const t = (k, l) => `<a href="#/channel/${id}${k ? "/" + k : ""}" class="${on === k ? "on" : ""}">${l}</a>`;
-  return `<div class="underline-tabs">${t("", "Videos")}${t("settings", "Settings")}${t("connection", "YouTube connection")}</div>`;
+  return `<div class="underline-tabs">${t("", "Videos")}${t("folder", "Folder")}${t("settings", "Settings")}${t("connection", "YouTube connection")}</div>`;
 }
 function channelTop(c) {
   setTop(`${esc(c.name)}`, `${esc(c.handle || "")}${c.handle ? " · " : ""}${channelState(c).replace(/<[^>]+>/g, "")}`, `
@@ -543,6 +545,36 @@ function vChannelContent(id) {
     </div>
     <div class="card"><div class="card-head"><h2>Upcoming</h2></div>${itemTable(active, false)}</div>
     <div class="card"><div class="card-head"><h2>History</h2></div>${itemTable(done.slice(0, 50), false)}</div>`;
+}
+const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
+const videoLink = i => i?.video_id && !i.dry_run ? `<a href="https://youtu.be/${esc(i.video_id)}" target="_blank" rel="noopener">youtu.be/${esc(i.video_id)} ↗</a>` : "";
+function vChannelFolder(id) {
+  const c = S.channels.find(x => x.id === id); channelTop(c);
+  const items = S.items.filter(i => i.channel_id === id);
+  const bySrc = Object.fromEntries(items.map(i => [i.source_path, i]));
+  const byMoved = Object.fromEntries(items.filter(i => i.moved_to).map(i => [i.moved_to, i]));
+  const now = Date.now();
+  const table = (files, cell) => files.length ? `<table class="t"><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>What happened</th></tr></thead><tbody>
+    ${files.map(f => { const [html, it] = cell(f); return `<tr${it ? ` class="click" data-act="item" data-id="${it.id}"` : ""}>
+      <td class="mono small">${esc(f.name)}</td><td class="nowrap num">${fmtSize(f.size)}</td><td class="nowrap num">${esc(fmtWhen(f.mtime))}</td><td>${html}</td></tr>`; }).join("")}
+    </tbody></table>` : `<div class="empty">No video files</div>`;
+  const inFolder = s => f => {
+    const it = bySrc[f.path];
+    if (it) return [`${status(it.status)}${it.error ? `<div class="err small truncate" style="max-width:360px">${esc(it.error)}</div>` : ""}${videoLink(it) ? `<div class="small">${videoLink(it)}</div>` : ""}`, it];
+    const young = now - new Date(f.mtime) < (s.settle_seconds ?? 120) * 1000;
+    return [young ? `<span class="muted">Still being written</span>` : `<span class="muted">New, uploaded at the next run</span>`];
+  };
+  const moved = f => {
+    const it = byMoved[f.path];
+    return it ? [`${status(it.status)} <span class="small">${esc(fmtWhen(it.uploaded_at))}</span><div class="small">${videoLink(it)}</div>`, it]
+      : [`<span class="muted">Moved before Nightshift</span>`];
+  };
+  return `${channelTabs(id, "folder")}
+    ${c.sources.map(s => `<div class="card"><div class="card-head"><h2 class="mono">${esc(s.path)}</h2></div>
+      ${s.ok ? table(s.files, inFolder(s)) : `<div class="notice bad">Folder can't be reached.</div>`}</div>
+      ${s.move_to ? `<div class="card"><div class="card-head"><h2>Moved after upload <span class="mono faint">${esc(s.move_to)}</span></h2></div>${table(s.moved, moved)}</div>`
+        : `<div class="notice">Uploaded files stay in this folder. Set <b>Move after upload</b> in Settings to move them out.</div>`}`).join("")
+      || `<div class="empty">This channel has no source folders</div>`}`;
 }
 function vChannelConnection(id) {
   const c = S.channels.find(x => x.id === id); channelTop(c);
@@ -688,6 +720,7 @@ function vChannelEditor() {
       ${field("Options", `<div class="row" style="flex-wrap:wrap;gap:16px">${chk(`sources.${i}.require_sidecar`, s.require_sidecar, "Wait for the metadata file (<code>.json</code>)")}${chk(`sources.${i}.recursive`, s.recursive, "Include subfolders")}</div>`)}
       ${field("Filename pattern", inp(`sources.${i}.filename_regex`, s.filename_regex, { cls: "code", ph: "(?P<year>\\d{4})-(?P<month>\\d{2})-(?P<day>\\d{2})" }), "Optional regex. Named groups become variables; year/month/day set the recording date.")}
       ${field("Ignore files before", inp(`sources.${i}.since`, s.since, { type: "date", cls: "w-md" }))}
+      ${field("Move after upload", inp(`sources.${i}.move_to`, s.move_to, { cls: "code", ph: aliases[0] ? "${" + aliases[0] + "}/uploaded" : "/path/to/videos/uploaded" }), "Optional. After a real upload the file (and its .json/.jpg) moves to this folder. Not done in test mode.")}
     </div>`).join("");
   const rules = (M.rules || []).map((r, i) => `<div class="sub-card">
       <div class="head">Rule ${i + 1}<div class="right">

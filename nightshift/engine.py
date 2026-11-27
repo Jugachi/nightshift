@@ -133,12 +133,12 @@ class Engine:
         if not ffmpeg:
             return
         with self._thumb_busy:
-            rows = self.db.q("SELECT id, source_path FROM items WHERE status IN "
+            rows = self.db.q("SELECT id, source_path, moved_to FROM items WHERE status IN "
                              "('review','planned','uploading','scheduled') ORDER BY id DESC LIMIT 200")
             for r in rows:
                 if self._stop.is_set():
                     return
-                out, src = self.frame_path(r["id"]), Path(r["source_path"])
+                out, src = self.frame_path(r["id"]), Path(r["moved_to"] or r["source_path"])
                 if r["id"] in self._thumb_tried or out.exists() or md.find_thumbnail(src) or not src.exists():
                     continue
                 self._thumb_tried.add(r["id"])
@@ -331,8 +331,10 @@ class Engine:
             if not folder.is_dir():
                 self.log("warn", ch.id, f"Source folder not reachable: {folder}")
                 continue
+            mv = src.get("move_to")
             files = [f for f in list_files(folder, src.get("patterns"), src.get("recursive", False))
-                     if not self.db.one("SELECT id FROM items WHERE channel_id=? AND source_path=?", (ch.id, str(f)))
+                     if not (mv and mv in f.parents)  # recursive source: never re-upload moved files
+                     and not self.db.one("SELECT id FROM items WHERE channel_id=? AND source_path=?", (ch.id, str(f)))
                      and since_ok(f, src.get("since"), self.cfg.tz)]
             ready, _ = self.ready.filter(files, settle_seconds(src), probe=5)
             for f in ready:
@@ -522,9 +524,32 @@ class Engine:
                 youtube.set_thumbnail(self.cfg, ch, vid, thumb)
             except Exception as e:
                 warn.append(f"thumbnail: {e}")
+        if not dry:
+            try:
+                self.move_uploaded(item, ch, path)
+            except OSError as e:
+                warn.append(f"move: {e}")
         if warn:
             self.db.update_item(item["id"], error="; ".join(warn)[:1000])
             self.log("warn", ch.id, f"Post-upload issues for {vid}: {'; '.join(warn)}")
+
+    def move_uploaded(self, item: dict, ch, path: Path):
+        """Move an uploaded file (plus its .json/.jpg companions) to its source's move_to folder."""
+        src = next((s for s in ch.sources if s["path"] in path.parents), None)
+        dest_dir = src and src.get("move_to")
+        if not dest_dir:
+            return
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stem = path.stem
+        if (dest_dir / path.name).exists():  # never overwrite an earlier upload
+            stem = f"{path.stem}.{int(time.time())}"
+        companions = [c for c in (md.find_sidecar(path), md.find_thumbnail(path)) if c]
+        target = dest_dir / (stem + path.suffix)
+        shutil.move(path, target)
+        for c in companions:
+            shutil.move(c, dest_dir / c.name.replace(path.stem, stem, 1))
+        self.db.update_item(item["id"], moved_to=str(target))
+        self.log("info", ch.id, f"Moved {path.name} -> {target}")
 
     # -------------------------------------------------------------- baseline
     def baseline(self) -> int:

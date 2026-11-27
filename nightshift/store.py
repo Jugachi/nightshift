@@ -115,6 +115,8 @@ def validate_channel(data: dict) -> list[str]:
         if s.get("filename_regex"):
             _regex(s["filename_regex"], f"Source {i} filename pattern", e)
         _num(s.get("settle_seconds"), f"Source {i} settle time", e)
+        if s.get("move_to") and str(s["move_to"]).strip().rstrip("/\\") == str(s["path"]).strip().rstrip("/\\"):
+            e.append(f"Source {i}: 'move after upload' must be a different folder")
         if s.get("since"):
             try:
                 datetime.fromisoformat(str(s["since"]))

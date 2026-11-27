@@ -35,6 +35,8 @@ class Channel:
         for s in raw.get("sources", []) or []:
             s = dict(s)
             s["path"] = cfg.expand_path(s["path"])
+            if s.get("move_to"):
+                s["move_to"] = cfg.expand_path(s["move_to"])
             self.sources.append(s)
         self.schedule = raw.get("schedule", {}) or {}
         self.upload = raw.get("upload", {}) or {}
