@@ -96,10 +96,42 @@ const itemArt = thumb;
 const chAvatarStyle = c => c?.auth_info?.avatar ? `background-image:url('${esc(c.auth_info.avatar)}')` : "background:rgb(255 255 255 / .07)";
 const initials = name => esc(String(name || "?").replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join(""));
 const wfIcon = w => w.watch ? "folder" : w.at ? "clock" : w.every_minutes ? "repeat" : "hand";
-function greeting() {
-  const h = +fmt(S.now, { hour: "2-digit", hour12: false });
-  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+/* Overview headline: a random night-shift line, picked once per visit (stable during auto-refresh). */
+const GREETINGS = [
+  "The night crew is on duty",
+  "Clocking in for the night shift",
+  "While you sleep, we ship",
+  "Your channels never sleep",
+  "Lights off, uploads on",
+  "Burning the midnight oil",
+  "Night owl mode: on",
+  "Coffee's on, uploads are running",
+  "Graveyard shift, but make it content",
+  "The moon approves this schedule",
+  "Overtime? Unpaid. Uploads? Scheduled.",
+  "Shift report: all quiet on the timeline",
+  "Somebody has to work nights",
+  "Brewing clips since midnight",
+  "Night shift, reporting for duty",
+  "Sleep tight, the queue is tight too",
+  "Another night, another upload",
+  "Punch card stamped, let's go",
+  "Zero sleep, full schedule",
+  "Dreaming in 1080p",
+  "Go to bed, we've got this",
+  "Working the late shift so you don't have to",
+];
+let greetingNow = null;
+function pickGreeting() {
+  let g;
+  do { g = GREETINGS[Math.floor(Math.random() * GREETINGS.length)]; } while (g === greetingNow && GREETINGS.length > 1);
+  greetingNow = g;
 }
+function greeting() {
+  if (!greetingNow) pickGreeting();
+  return greetingNow;
+}
+window.addEventListener("hashchange", () => { if (route()[0] === "overview") pickGreeting(); });
 
 /* -------------------------------------------------------------- routing */
 const route = () => (location.hash.replace(/^#\/?/, "") || "overview").split("/");
