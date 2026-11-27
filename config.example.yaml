@@ -1,0 +1,43 @@
+# Nightshift - single machine setup (copy to config.yaml).
+# Channels live in channels/*.yaml (or create them in the dashboard). Examples: examples/channels/
+timezone: Europe/Berlin
+dry_run: true                       # test mode: uploads are simulated until you switch this off
+data_dir: ./data
+
+paths:                              # folder shortcuts, use them as ${name} everywhere
+  recordings: /home/you/Videos/recordings
+  clips: /home/you/Videos/clips
+  vods: /mnt/nas/streams/vods
+
+server:
+  host: 127.0.0.1                   # 0.0.0.0 = reachable in your LAN (no login!)
+  port: 8765
+
+google:
+  client_secrets: ./secrets/client_secret.json
+  daily_upload_limit: 6
+  oauth_port: 8090
+
+workflows:
+  - id: clip
+    name: Create clips from new recordings
+    watch: {paths: ["${recordings}"], patterns: ["*.mkv", "*.mp4"], settle_seconds: 120}
+    at: "00:00"
+    steps:
+      - type: command
+        name: Clipper
+        watch: "${recordings}"
+        patterns: ["*.mkv", "*.mp4"]
+        settle_seconds: 120
+        output_dir: "${clips}"
+        command: ["python3", "/home/you/tools/clipper.py", "--input", "{file}", "--out", "{out}"]
+      - {type: scan, name: Detect new videos}
+      - {type: upload, name: Upload & schedule}
+
+  - id: vods
+    name: Upload new VODs
+    watch: {paths: ["${vods}"], patterns: ["*.mkv", "*.mp4"], settle_seconds: 180}
+    every_minutes: 120
+    steps:
+      - {type: scan}
+      - {type: upload}

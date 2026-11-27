@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# NAS (Arch Linux, always on) - uploads + schedules VODs, clips and Shorts.
+# ---------------------------------------------------------------------------
+timezone: Europe/Berlin
+dry_run: true               # set false once everything looks right in the dashboard
+data_dir: ./data
+
+paths:
+  vods: /srv/streams/vods          # full recordings you put on the NAS
+  clips: /srv/streams/clips        # written by the clipper on the PC
+
+channels_enabled: [my-vods, my-clips, my-shorts]
+
+server:
+  host: 0.0.0.0             # dashboard reachable in your LAN: http://<nas-ip>:8765 (no login - LAN only!)
+  port: 8765
+
+google:
+  client_secrets: ./secrets/client_secret.json
+  daily_upload_limit: 6     # all channels share ONE Google Cloud project quota
+  oauth_port: 8090
+
+workflows:
+  - id: vods
+    name: Upload new VODs
+    watch: {paths: ["${vods}"], patterns: ["*.mkv", "*.mp4"], settle_seconds: 180}
+    every_minutes: 120        # safety net + retries
+    steps:
+      - {type: scan, channels: [my-vods]}
+      - {type: upload, channels: [my-vods]}
+
+  - id: clips
+    name: Upload new clips + Shorts
+    watch: {paths: ["${clips}"], patterns: ["*.mp4"], settle_seconds: 60}
+    every_minutes: 120
+    steps:
+      - {type: scan, channels: [my-clips, my-shorts]}
+      - {type: upload, channels: [my-clips, my-shorts]}

@@ -1,0 +1,44 @@
+# ---------------------------------------------------------------------------
+# HOME PC (Arch Linux) - only creates clips, uploads happen on the NAS.
+# The PC can be turned off as soon as the dashboard says "idle".
+# ---------------------------------------------------------------------------
+timezone: Europe/Berlin
+dry_run: true
+data_dir: ./data
+
+paths:
+  recordings: /home/you/Videos/recordings        # where OBS records locally
+  clips: /mnt/nas/streams/clips                   # clipper writes straight to the NAS share
+
+channels_enabled: []        # this machine uploads nothing
+
+server: {host: 127.0.0.1, port: 8765}
+
+workflows:
+  - id: clip
+    name: Create clips from new recordings
+    # Starts as soon as a recording is COMPLETELY written (OBS stopped):
+    watch:
+      paths: ["${recordings}"]
+      patterns: ["*.mkv", "*.mp4"]
+      settle_seconds: 120     # unchanged for 2 min AND no process has it open for writing
+      poll_seconds: 15
+    at: "00:00"               # safety net: also check once at midnight
+    steps:
+      - type: command
+        name: Clipper
+        watch: "${recordings}"
+        patterns: ["*.mkv", "*.mp4"]
+        settle_seconds: 120
+        # since: "2026-12-01"           # ignore older recordings (or run: python -m nightshift baseline)
+        output_dir: "${clips}"
+        # placeholders: {file} {stem} {name} {dir} {out} {date}
+        command: ["python3", "/home/you/tools/clipper.py", "--input", "{file}", "--out", "{out}"]
+        timeout_minutes: 240
+    # Optional: shut the PC down when clipping is done and nothing else is busy.
+    # Can be switched off at any time from the dashboard.
+    # on_finish:
+    #   command: ["systemctl", "poweroff"]
+    #   delay_seconds: 120       # wait, then re-check that nothing new appeared
+    #   only_if_idle: true
+    #   only_on_success: true

@@ -1,0 +1,20 @@
+# local / private
+config.yaml
+channels/*
+!channels/.gitkeep
+data/
+secrets/
+testdata/
+*.local.yaml
+
+# python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# os / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

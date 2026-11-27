@@ -1,0 +1,33 @@
+# Try it out without YouTube: test mode + a fake clipper + local test folders.
+#   cp config.example.test.yaml config.yaml
+#   cp examples/channels/*.yaml channels/      (optional - or use "Load demo data" in the dashboard)
+#   python -m nightshift serve
+timezone: Europe/Berlin
+dry_run: true
+data_dir: ./data
+
+paths:
+  recordings: ./testdata/recordings
+  clips: ./testdata/clips
+  vods: ./testdata/vods
+
+server: {host: 127.0.0.1, port: 8765}
+
+google:
+  client_secrets: ./secrets/client_secret.json
+  daily_upload_limit: 6
+
+workflows:
+  - id: nightly
+    name: Nightly clips & uploads
+    at: "00:00"
+    steps:
+      - type: command
+        name: Create clips
+        watch: "${recordings}"
+        patterns: ["*.mkv", "*.mp4"]
+        settle_seconds: 0
+        output_dir: "${clips}"
+        command: ["python", "tools/fake_clipper.py", "--input", "{file}", "--out", "{out}"]
+      - {type: scan, name: Detect new videos}
+      - {type: upload, name: Upload & schedule}

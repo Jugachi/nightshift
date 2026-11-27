@@ -1,0 +1,19 @@
+# systemd USER service.  Install:
+#   mkdir -p ~/.config/systemd/user && cp deploy/arch/nightshift.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now nightshift
+#   sudo loginctl enable-linger $USER     # keep running without being logged in (NAS)
+#   journalctl --user -u nightshift -f    # logs
+[Unit]
+Description=nightshift (YouTube automation + dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/nightshift
+ExecStart=%h/nightshift/.venv/bin/python -m nightshift serve
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

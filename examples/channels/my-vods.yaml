@@ -1,0 +1,43 @@
+# Example: full stream recordings (VODs) - one per day, the day after the stream.
+# Copy to channels/ and adjust, or create channels in the dashboard (Channels -> +).
+id: my-vods
+name: My VODs
+handle: "@YourVodChannel"
+enabled: true
+require_approval: false
+
+sources:
+  - path: "${vods}"                 # folder shortcut from config.yaml -> paths
+    patterns: ["*.mp4", "*.mkv"]
+    settle_seconds: 120             # unchanged + not open for writing this long
+    # OBS default file name: "2026-11-26 20-01-33.mkv"
+    filename_regex: '(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})[ _T](?P<hour>\d{2})-(?P<minute>\d{2})'
+
+schedule:
+  slots: ["18:00"]
+  per_slot: 1
+  lead_minutes: 60
+  min_days_after_recording: 1
+
+upload:
+  category_id: "20"                 # Gaming
+  made_for_kids: false
+  language: en
+  notify_subscribers: true
+
+metadata:
+  date_format: "%Y-%m-%d"
+  defaults:
+    game: "My Game"
+  counter: {name: part, start: 1}   # -> {part}
+  title_template: "{game} - Part {part} | Stream VOD {date}"
+  description_template: |
+    Full stream from {date:%B %d, %Y}.
+
+    Live: https://www.youtube.com/@YourMainChannel
+    Clips: https://www.youtube.com/@YourClipChannel
+  tags: ["{game}", "stream", "vod"]
+
+rules:
+  - when: {game: "my game"}
+    set: {playlist_id: "PL_REPLACE_WITH_YOUR_PLAYLIST_ID"}

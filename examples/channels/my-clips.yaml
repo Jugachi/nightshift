@@ -1,0 +1,31 @@
+# Example: short highlight clips produced by a clipper script, two per day before the stream.
+id: my-clips
+name: My Clips
+handle: "@YourClipChannel"
+enabled: true
+
+sources:
+  - path: "${clips}"
+    patterns: ["*.mp4"]
+    settle_seconds: 60
+    require_sidecar: true           # wait for <clip>.json written by the clipper
+    # sidecar example: {"title": "...", "description": "...", "tags": ["..."], "game": "...", "main": true}
+
+schedule:
+  slots: ["17:00", "19:00"]
+  per_slot: 1
+  lead_minutes: 60
+
+upload:
+  category_id: "20"
+  made_for_kids: false
+  language: en
+
+metadata:
+  title_template: "{title}"
+  description_template: |
+    {description}
+
+    Clip from the stream on {date:%B %d, %Y}.
+    Full VODs: https://www.youtube.com/@YourVodChannel
+  tags: ["clips", "{game}"]

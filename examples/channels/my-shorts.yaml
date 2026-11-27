@@ -1,0 +1,34 @@
+# Example: the same clips as Shorts on the main channel - one per day, only clips marked "main": true.
+id: my-shorts
+name: My Shorts
+handle: "@YourMainChannel"
+enabled: true
+
+sources:
+  - path: "${clips}"
+    patterns: ["*.mp4"]
+    settle_seconds: 60
+    require_sidecar: true
+
+schedule:
+  slots: ["19:30"]
+  per_slot: 1
+  lead_minutes: 60
+
+upload:
+  category_id: "20"
+  made_for_kids: false
+  notify_subscribers: false
+
+metadata:
+  title_template: "{title} #shorts"
+  description_template: |
+    {description}
+
+    More clips: https://www.youtube.com/@YourClipChannel
+    #shorts
+  tags: ["shorts"]
+
+rules:
+  - when: {main: false}             # only clips the clipper marked as short-worthy
+    set: {skip: true}
