@@ -273,9 +273,12 @@ function vOverview() {
     <div class="hscroll" data-scroll="channels">
       ${S.channels.map(c => {
         const st = !c.enabled ? "var(--gray)" : c.paused ? "var(--amber)" : (!c.authorized && !c.dry_run) ? "var(--red)" : "var(--green)";
-        const up = S.items.filter(i => i.channel_id === c.id && ["planned", "scheduled", "review", "uploading"].includes(i.status)).length;
+        const n = sts => S.items.filter(i => i.channel_id === c.id && sts.includes(i.status)).length;
+        // upcoming = approved and on its way; review/private/failed wait on a person, so they're named apart
+        const counts = [[n(["planned", "scheduled", "uploading"]), "upcoming", ""], [n(["review"]), "in review", "var(--amber)"],
+          [n(["private"]), "private", ""], [n(["failed"]), "failed", "var(--red)"]].filter(([k]) => k);
         return `<a class="avatar" href="#/channel/${c.id}"><div class="av" style="${chAvatarStyle(c)}">${c.auth_info?.avatar ? "" : initials(c.name)}<span class="st" style="--c:${st}"></span></div>
-          <p>${esc(c.name)}<small>${up} upcoming</small></p></a>`;
+          <p>${esc(c.name)}${counts.map(([k, l, col]) => `<small${col ? ` style="color:${col}"` : ""}>${k} ${l}</small>`).join("") || "<small>nothing upcoming</small>"}</p></a>`;
       }).join("")}
       <a class="avatar add" href="#/channels/new"><div class="av">+</div><p>New channel<small>&nbsp;</small></p></a>
     </div>
