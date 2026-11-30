@@ -10,7 +10,7 @@ let S = null;            // live state  (/api/state)
 let C = null;            // config      (/api/config)
 let CL = null, CLat = 0; // clipper results (/api/clips), loaded on the Clips page
 let editor = null;       // { kind, key, M, isNew, dirty, mode, preview, errors }
-let drawerItem = null, drawerWatch = false;
+let drawerItem = null;
 const ui = { qStatus: "all", qChannel: "", qSearch: "", week: 0, day: 0, month: 0, sched: localStorage.getItem("nightshift.sched") || "week", hidden: new Set(), openRuns: new Set(), actTab: "events", level: "" };
 
 /* ------------------------------------------------------------------ api */
@@ -463,8 +463,8 @@ function itemTable(rows, showChannel = true) {
 }
 
 /* ---------------------------------------------------------------- drawer */
-function openItem(id) { drawerItem = id; drawerWatch = false; renderDrawer(); }
-function closeDrawer() { drawerItem = null; drawerWatch = false; $("#overlay").innerHTML = ""; lastHTML.delete($("#overlay")); }
+function openItem(id) { drawerItem = id; renderDrawer(); }
+function closeDrawer() { drawerItem = null; $("#overlay").innerHTML = ""; lastHTML.delete($("#overlay")); }
 function renderDrawer() {
   const i = S.items.find(x => x.id === drawerItem);
   if (!i) return closeDrawer();
@@ -482,9 +482,8 @@ function renderDrawer() {
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
   <aside class="drawer">
-    ${drawerWatch && i.video ? `<div class="drawer-video"><video src="${esc(i.video)}" controls autoplay playsinline></video><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`
-      : i.thumb ? `<div class="drawer-hero">${thumb(i)}<button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>` : `<div style="display:flex;justify-content:flex-end;padding:12px 12px 0"><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`}
-    <div class="drawer-head" style="${i.thumb && !(drawerWatch && i.video) ? "" : "margin-top:0"}"><div class="row" style="gap:14px">${status(i.status)}${chChip(i.channel_id)}${i.video && !drawerWatch ? `<button class="btn btn-sm" data-act="watch" style="margin-left:auto">▶ Watch clip</button>` : ""}</div><h2>${esc(i.title)}</h2></div>
+    ${i.thumb ? `<div class="drawer-hero">${thumb(i)}<button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>` : `<div style="display:flex;justify-content:flex-end;padding:12px 12px 0"><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`}
+    <div class="drawer-head" style="${i.thumb ? "" : "margin-top:0"}"><div class="row" style="gap:14px">${status(i.status)}${chChip(i.channel_id)}${i.video ? `<button class="btn btn-sm" data-act="watch" data-src="${esc(i.video)}" data-title="${esc(i.title)}" style="margin-left:auto">▶ Watch clip</button>` : ""}</div><h2>${esc(i.title)}</h2></div>
     <div class="drawer-body">
       ${i.error ? `<div class="notice bad" style="margin:0">${esc(i.error)}</div>` : ""}
       ${editable ? `
@@ -511,6 +510,20 @@ function renderDrawer() {
     </div>
     <div class="drawer-foot">${acts.join("") || `<span class="faint small">Nothing to change. This video is already on YouTube.</span>`}</div>
   </aside>`, true);
+}
+
+/* Video player centred over the page: modal <dialog>, closed by Esc, a backdrop click or ✕ */
+function openPlayer(src, title) {
+  const d = document.createElement("dialog");
+  d.className = "player";
+  d.setAttribute("closedby", "any");
+  d.setAttribute("aria-label", title || "Clip");
+  d.innerHTML = `<video src="${esc(src)}" controls autoplay playsinline></video><button class="btn btn-icon" data-act="pclose" title="Close (Esc)" aria-label="Close">✕</button>`;
+  if (!("closedBy" in HTMLDialogElement.prototype))  // Safari: no closedby, light-dismiss by hand
+    d.addEventListener("click", e => { if (e.target === d) d.close(); });
+  d.addEventListener("close", () => d.remove());  // removing it also stops playback
+  document.body.append(d);
+  d.showModal();
 }
 
 /* ----------------------------------------------------------------- clips */
@@ -1050,7 +1063,8 @@ const ACT = {
   run: el => post(`/api/workflows/${el.dataset.id}/run`).then(r => { toast(r.started ? "Workflow started" : "Already running"); tick(); }),
   item: el => openItem(+el.dataset.id),
   close: () => closeDrawer(),
-  watch: () => { drawerWatch = true; renderDrawer(); },
+  watch: el => openPlayer(el.dataset.src, el.dataset.title),
+  pclose: el => el.closest("dialog").close(),
   runtoggle: el => { const n = el.parentElement.dataset.run; ui.openRuns.has(n) ? ui.openRuns.delete(n) : ui.openRuns.add(n); },  // <details> toggles itself
   iact: el => post(`/api/items/${el.dataset.id}/${el.dataset.a}`).then(() => { toast("Done"); tick(); }),
   isave: el => post(`/api/items/${el.dataset.id}/edit`, { title: $("#d_title").value, description: $("#d_desc").value,
@@ -1193,7 +1207,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("focusin", e => { if (e.target.matches("[data-tpl]")) lastTpl = e.target; });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && drawerItem) return closeDrawer();
+  if (e.key === "Escape" && drawerItem && !$("dialog[open]")) return closeDrawer();  // Esc in the player closes only the player
 });
 
 function onBind(e) {
@@ -1249,7 +1263,7 @@ async function tick() {
     window.scrollTo(0, y);
     $$("[data-scroll]").forEach(el => { el.scrollLeft = rows[el.dataset.scroll] || 0; });
   }
-  if (drawerItem && !$(".drawer")?.contains(document.activeElement) && !$$(".drawer video").some(v => !v.paused)) renderDrawer();
+  if (drawerItem && !$(".drawer")?.contains(document.activeElement)) renderDrawer();
 }
 render();
 setInterval(tick, 5000);
