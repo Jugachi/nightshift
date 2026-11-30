@@ -30,6 +30,7 @@ def static_file(url_path: str) -> tuple[bytes, str] | None:
 
 CLIP_TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".png": "image/png", ".json": "application/json",
               ".md": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8"}
+PLAYABLE = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mp4"}  # what a browser <video> plays
 
 
 def clip_roots(cfg) -> list[Path]:
@@ -181,6 +182,7 @@ def build_state(e: Engine) -> dict:
         it["tags"] = json.loads(it["tags"] or "[]")
         it["vars"] = json.loads(it["vars"] or "{}")
         it["file"] = Path(it["source_path"]).name
+        it["video"] = f"/video/{it['id']}" if Path(it["source_path"]).suffix.lower() in PLAYABLE else None
         local = it["status"] != "skipped" and thumb_for(e, it["id"], it["moved_to"] or it["source_path"])
         it["thumb"] = (f"/thumb/{it['id']}?v={thumb_version(local)}" if local else
                        f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"] else None)
@@ -256,7 +258,7 @@ def make_handler(engine: Engine):
 
         def do_GET(self):
             u = urlparse(self.path)
-            if not u.path.startswith(("/api/", "/oauth/", "/thumb/", "/clipfile/")):
+            if not u.path.startswith(("/api/", "/oauth/", "/thumb/", "/clipfile/", "/video/")):
                 hit = static_file(u.path)
                 if not hit:
                     return self._send(404, {"error": "not found"})
@@ -271,6 +273,13 @@ def make_handler(engine: Engine):
                 if not f.is_relative_to(root) or not f.is_file() or f.suffix.lower() not in CLIP_TYPES:
                     return self._send(404, {"error": "not found"})
                 return self._send_file(f, CLIP_TYPES[f.suffix.lower()])
+            if u.path.startswith("/video/"):  # an item's own file, for watching it before approving
+                row = engine.db.one("SELECT source_path, moved_to FROM items WHERE id=?", (int(u.path[7:]),)) \
+                    if u.path[7:].isdigit() else None
+                f = row and Path(row["moved_to"] or row["source_path"])
+                if not f or not f.is_file() or f.suffix.lower() not in PLAYABLE:
+                    return self._send(404, {"error": "not found"})
+                return self._send_file(f, PLAYABLE[f.suffix.lower()])
             if u.path.startswith("/thumb/"):
                 row = engine.db.one("SELECT source_path, moved_to FROM items WHERE id=?", (int(u.path[7:] or 0),)) \
                     if u.path[7:].isdigit() else None

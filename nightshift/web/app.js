@@ -10,8 +10,8 @@ let S = null;            // live state  (/api/state)
 let C = null;            // config      (/api/config)
 let CL = null, CLat = 0; // clipper results (/api/clips), loaded on the Clips page
 let editor = null;       // { kind, key, M, isNew, dirty, mode, preview, errors }
-let drawerItem = null;
-const ui = { qStatus: "all", qChannel: "", qSearch: "", week: 0, day: 0, month: 0, sched: localStorage.getItem("nightshift.sched") || "week", hidden: new Set(), actTab: "events", level: "" };
+let drawerItem = null, drawerWatch = false;
+const ui = { qStatus: "all", qChannel: "", qSearch: "", week: 0, day: 0, month: 0, sched: localStorage.getItem("nightshift.sched") || "week", hidden: new Set(), openRuns: new Set(), actTab: "events", level: "" };
 
 /* ------------------------------------------------------------------ api */
 async function get(path) {
@@ -463,8 +463,8 @@ function itemTable(rows, showChannel = true) {
 }
 
 /* ---------------------------------------------------------------- drawer */
-function openItem(id) { drawerItem = id; renderDrawer(); }
-function closeDrawer() { drawerItem = null; $("#overlay").innerHTML = ""; lastHTML.delete($("#overlay")); }
+function openItem(id) { drawerItem = id; drawerWatch = false; renderDrawer(); }
+function closeDrawer() { drawerItem = null; drawerWatch = false; $("#overlay").innerHTML = ""; lastHTML.delete($("#overlay")); }
 function renderDrawer() {
   const i = S.items.find(x => x.id === drawerItem);
   if (!i) return closeDrawer();
@@ -476,14 +476,15 @@ function renderDrawer() {
   if (i.status === "planned") acts.push(a("hold", "Hold for review"));
   if (["review", "planned"].includes(i.status)) acts.push(a("replan", "Move to next free slot"));
   if (["skipped"].includes(i.status)) acts.push(a("retry", "Plan again"));
-  if (editable) acts.push(a("skip", "Skip", "btn-danger"));
+  if (editable) acts.push(a("skip", i.status === "review" ? "Reject" : "Skip", "btn-danger"));
   const movable = ["scheduled", "private"].includes(i.status) && i.video_id;  // uploaded, not yet released
   if (movable) acts.push(`<button class="btn btn-primary" data-act="ireschedule" data-id="${i.id}">Change release on YouTube</button>`);
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
   <aside class="drawer">
-    ${i.thumb ? `<div class="drawer-hero">${thumb(i)}<button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>` : `<div style="display:flex;justify-content:flex-end;padding:12px 12px 0"><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`}
-    <div class="drawer-head" style="${i.thumb ? "" : "margin-top:0"}"><div class="row" style="gap:14px">${status(i.status)}${chChip(i.channel_id)}</div><h2>${esc(i.title)}</h2></div>
+    ${drawerWatch && i.video ? `<div class="drawer-video"><video src="${esc(i.video)}" controls autoplay playsinline></video><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`
+      : i.thumb ? `<div class="drawer-hero">${thumb(i)}<button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>` : `<div style="display:flex;justify-content:flex-end;padding:12px 12px 0"><button class="btn btn-icon" data-act="close" title="Close (Esc)">✕</button></div>`}
+    <div class="drawer-head" style="${i.thumb && !(drawerWatch && i.video) ? "" : "margin-top:0"}"><div class="row" style="gap:14px">${status(i.status)}${chChip(i.channel_id)}${i.video && !drawerWatch ? `<button class="btn btn-sm" data-act="watch" style="margin-left:auto">▶ Watch clip</button>` : ""}</div><h2>${esc(i.title)}</h2></div>
     <div class="drawer-body">
       ${i.error ? `<div class="notice bad" style="margin:0">${esc(i.error)}</div>` : ""}
       ${editable ? `
@@ -532,7 +533,7 @@ function clipCard(c) {
       ${m.description || m.critique?.notes ? `<details><summary class="small">Description and critique</summary>
         ${m.description ? `<div class="small" style="white-space:pre-wrap;margin-top:6px">${esc(m.description)}</div>` : ""}
         ${m.critique?.notes ? `<div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(m.critique.notes)}</div>` : ""}</details>` : ""}
-      ${it ? `<button class="btn btn-sm" data-act="item" data-id="${it.id}">${it.status === "review" ? "Review and approve" : "Open"}</button>` : ""}
+      ${it ? `<button class="btn btn-sm" data-act="item" data-id="${it.id}">${it.status === "review" ? "Review" : "Open"}</button>` : ""}
     </div></div>`;
 }
 function clipRun(r) {
@@ -540,8 +541,14 @@ function clipRun(r) {
   const rejected = cands.filter(c => !c.kept);
   const [st, label] = RUN_STATE[r.state] || RUN_STATE.waiting;
   const sheet = id => r.sheets.includes(`${id}.jpg`) ? `<a href="${esc(r.base)}_work/${encodeURIComponent(id)}.jpg" target="_blank" rel="noopener">frames</a>` : "";
-  return `<div class="card"><div class="card-head"><h2 class="truncate">${esc(r.name)}</h2>
-      <div class="right row" style="gap:12px"><span class="small muted">${kept.length} kept${cands.length ? ` · ${rejected.length} rejected` : ""} · ${esc(fmtWhen(r.mtime))}</span>${status(st).replace(/>[^<]*<\/span>$/, `>${esc(label)}</span>`)}</div></div>
+  const its = kept.map(c => c.item_id && S.items.find(x => x.id === c.item_id));
+  const handled = r.state === "done" && its.every(it => it && !["review", "planned", "failed", "uploading"].includes(it.status));
+  const head = `<h2 class="truncate">${esc(r.name)}</h2>
+      <div class="right row" style="gap:12px"><span class="small muted">${kept.length} kept${cands.length ? ` · ${rejected.length} rejected` : ""} · ${esc(fmtWhen(r.mtime))}</span>${handled ? `<span class="faint small">all handled</span>` : status(st).replace(/>[^<]*<\/span>$/, `>${esc(label)}</span>`)}</div>`;
+  const [open, close] = handled
+    ? [`<details class="card run-done" data-run="${esc(r.name)}"${ui.openRuns.has(r.name) ? " open" : ""}><summary class="card-head" data-act="runtoggle">${head}</summary>`, "</details>"]
+    : [`<div class="card"><div class="card-head">${head}</div>`, "</div>"];
+  return `${open}
     ${r.error ? `<div class="notice bad" style="margin:0 16px 12px"><pre class="mono small" style="white-space:pre-wrap;margin:0">${esc(r.error.slice(-1200))}</pre></div>` : ""}
     ${kept.length ? `<div class="clip-grid">${kept.map(clipCard).join("")}</div>`
       : `<div class="empty">${r.state === "done" ? "No clip passed the critique for this recording" : r.state === "running" ? "Clips appear here as soon as they're finished" : "Nothing yet"}</div>`}
@@ -550,7 +557,7 @@ function clipRun(r) {
         ${rejected.map(c => `<tr><td class="mono small">${esc(c.id || "")}</td><td class="nowrap num small">${fmtSec(c.start)} to ${fmtSec(c.end)}</td><td>${scoreBadge(c.score)}</td><td class="small">${esc(c.reason || "")}</td><td class="small">${sheet(c.id)}</td></tr>`).join("")}</tbody></table></details>` : ""}
       ${r.summary_md ? `<details><summary>Clipper report</summary><pre class="report">${esc(r.summary_md)}</pre></details>` : ""}
       ${r.log ? `<a class="small" href="${esc(r.base)}_claude.log" target="_blank" rel="noopener">Full clipper log</a>` : ""}
-    </div></div>`;
+    </div>${close}`;
 }
 function vClips() {
   setTop("Clips", "What the clipper made from each recording, with its own critique");
@@ -1043,6 +1050,8 @@ const ACT = {
   run: el => post(`/api/workflows/${el.dataset.id}/run`).then(r => { toast(r.started ? "Workflow started" : "Already running"); tick(); }),
   item: el => openItem(+el.dataset.id),
   close: () => closeDrawer(),
+  watch: () => { drawerWatch = true; renderDrawer(); },
+  runtoggle: el => { const n = el.parentElement.dataset.run; ui.openRuns.has(n) ? ui.openRuns.delete(n) : ui.openRuns.add(n); },  // <details> toggles itself
   iact: el => post(`/api/items/${el.dataset.id}/${el.dataset.a}`).then(() => { toast("Done"); tick(); }),
   isave: el => post(`/api/items/${el.dataset.id}/edit`, { title: $("#d_title").value, description: $("#d_desc").value,
     tags: $("#d_tags").value, playlist_id: $("#d_pl").value, publish_at: $("#d_pub").value }).then(() => { toast("Saved"); tick(); }),
@@ -1240,7 +1249,7 @@ async function tick() {
     window.scrollTo(0, y);
     $$("[data-scroll]").forEach(el => { el.scrollLeft = rows[el.dataset.scroll] || 0; });
   }
-  if (drawerItem && !$(".drawer")?.contains(document.activeElement)) renderDrawer();
+  if (drawerItem && !$(".drawer")?.contains(document.activeElement) && !$$(".drawer video").some(v => !v.paused)) renderDrawer();
 }
 render();
 setInterval(tick, 5000);
