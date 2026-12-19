@@ -3,6 +3,7 @@
 shortcut: page selectors follow TikTok Studio's upload page as of 2026-12; fix them here when TikTok changes it.
 """
 
+import random
 import time
 import uuid
 from pathlib import Path
@@ -10,6 +11,11 @@ from pathlib import Path
 UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload"
 LOGIN_URL = "https://www.tiktok.com/login"
 CAPTION_MAX = 4000
+
+
+def _pause(page):
+    """Random 1-10 s gap before each action, so uploads don't fire actions in quick bursts."""
+    page.wait_for_timeout(random.uniform(1000, 10000))
 
 
 class NotLoggedIn(Exception):
@@ -76,6 +82,7 @@ def upload(cfg, channel, path: Path, text: str, progress=None) -> str:
             page.goto(UPLOAD_URL, wait_until="domcontentloaded")
             if "/login" in page.url or not _logged_in(ctx):
                 raise NotLoggedIn(f"TikTok session for '{channel.id}' expired. Run: python -m nightshift tiktok-login {channel.id}")
+            _pause(page)
             page.locator("input[type=file]").first.set_input_files(str(path))
             if progress:
                 progress(0.3)
@@ -87,6 +94,7 @@ def upload(cfg, channel, path: Path, text: str, progress=None) -> str:
             if progress:
                 progress(0.8)
             _dismiss_tours(page)
+            _pause(page)
             page.locator("[data-e2e=post_video_button]").click()
             _confirm_post(page)
         except Exception:
@@ -106,20 +114,25 @@ def _dismiss_tours(page):
     page.wait_for_timeout(2000)
     for btn in page.get_by_role("button", name="Got it").all():
         if btn.is_visible():
+            _pause(page)
             btn.click()
 
 
 def _set_caption(page, text: str):
     editor = page.locator("[data-e2e=caption_container] [contenteditable=true]")
+    _pause(page)
     editor.click()
     page.keyboard.press("Control+A")
     page.keyboard.press("Delete")
+    _pause(page)
     page.keyboard.insert_text(text)  # insert_text, not typing: typed "#" opens TikTok's hashtag picker
 
 
 def _set_only_me(page):
     box = page.locator("[data-e2e=video_visibility_container] [role=combobox]")
+    _pause(page)
     box.click()
+    _pause(page)
     page.get_by_role("option", name="Only you").click()
     if box.inner_text().strip() != "Only you":
         raise RuntimeError(f"Could not set visibility to 'Only you' (shows '{box.inner_text().strip()}')")
@@ -134,6 +147,7 @@ def _confirm_post(page, timeout_s: int = 300):
         for name in ("Post now", "Post anyway", "Post"):
             btn = page.get_by_role("dialog").get_by_role("button", name=name, exact=True)
             if btn.count() and btn.first.is_visible():
+                _pause(page)
                 btn.first.click()
                 break
         page.wait_for_timeout(2000)
