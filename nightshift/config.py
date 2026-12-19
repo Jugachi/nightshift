@@ -42,10 +42,6 @@ class Channel:
         self.upload = raw.get("upload", {}) or {}
         self.metadata = raw.get("metadata", {}) or {}
         self.rules = raw.get("rules", []) or []
-        if self.platform == "tiktok":
-            # posted as "Only you" right away, you publish in the app: no release slots
-            self.schedule = {}
-            self.upload["privacy"] = "private"
 
     def is_dry_run(self, cfg: "Config") -> bool:
         return cfg.dry_run if self.dry_run is None else bool(self.dry_run)

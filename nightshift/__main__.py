@@ -3,7 +3,6 @@
   serve                     start dashboard + built-in scheduler
   run <workflow>            run one workflow now and exit (for cron/systemd timers)
   auth <channel>            OAuth login for a channel (pick the right channel in Google's picker)
-  tiktok-login <channel>    log in to TikTok in a visible browser, saves the session for uploads
   playlists <channel>       list playlist IDs of an authorized channel
   check                     validate config, show sources/auth/next slots
   preview <channel> <file>  show the title/description that would be generated
@@ -32,7 +31,6 @@ def main(argv=None):
     p = sub.add_parser("auth"); p.add_argument("channel")
     p.add_argument("--no-browser", action="store_true", help="print URL instead (headless / SSH: ssh -L 8090:localhost:8090)")
     p.add_argument("--port", type=int)
-    p = sub.add_parser("tiktok-login"); p.add_argument("channel")
     p = sub.add_parser("playlists"); p.add_argument("channel")
     sub.add_parser("check")
     p = sub.add_parser("preview"); p.add_argument("channel"); p.add_argument("file")
@@ -54,10 +52,6 @@ def main(argv=None):
         print(f"Authorized: {info.get('title')} ({info.get('custom_url')}, {info.get('channel_id')})")
         if cfg.channels[a.channel].handle and info.get("custom_url", "").lower() != cfg.channels[a.channel].handle.lower():
             print(f"WARNING: expected {cfg.channels[a.channel].handle} - did you pick the wrong channel? Re-run auth.")
-    elif a.cmd == "tiktok-login":
-        from . import tiktok
-        ok = tiktok.login(cfg, cfg.channels[a.channel])
-        print(f"{'Logged in' if ok else 'NOT logged in'}: profile {tiktok.profile_dir(cfg, cfg.channels[a.channel])}")
     elif a.cmd == "playlists":
         from . import youtube
         for p in youtube.list_playlists(cfg, cfg.channels[a.channel]):

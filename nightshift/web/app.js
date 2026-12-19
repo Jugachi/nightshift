@@ -484,7 +484,7 @@ function renderDrawer() {
   if (["review", "planned"].includes(i.status)) acts.push(a("replan", "Move to next free slot"));
   if (["skipped"].includes(i.status)) acts.push(a("retry", "Plan again"));
   if (editable) acts.push(a("skip", i.status === "review" ? "Reject" : "Skip", "btn-danger"));
-  const movable = ["scheduled", "private"].includes(i.status) && i.video_id && !isTikTok(i);  // uploaded, not yet released
+  const movable = ["scheduled", "private"].includes(i.status) && i.video_id;  // uploaded, not yet released
   if (movable) acts.push(`<button class="btn btn-primary" data-act="ireschedule" data-id="${i.id}">Change release on YouTube</button>`);
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
@@ -508,7 +508,7 @@ function renderDrawer() {
       <dl class="kvtable">
         <dt>File</dt><dd class="mono">${esc(i.source_path)}</dd>
         ${i.moved_to ? `<dt>Moved to</dt><dd class="mono">${esc(i.moved_to)}</dd>` : ""}
-        <dt>Video</dt><dd>${i.video_id ? (i.dry_run ? `<span class="mono">${esc(i.video_id)}</span> <span class="faint">(simulated)</span>` : isTikTok(i) ? `<a href="https://www.tiktok.com/tiktokstudio/content" target="_blank" rel="noopener">Posted as "Only you", open TikTok Studio ↗</a>` : `<a href="https://studio.youtube.com/video/${esc(i.video_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio ↗</a>`) : "not uploaded yet"}</dd>
+        <dt>Video</dt><dd>${i.video_id ? (i.dry_run ? `<span class="mono">${esc(i.video_id)}</span> <span class="faint">(simulated)</span>` : `<a href="https://studio.youtube.com/video/${esc(i.video_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio ↗</a>`) : "not uploaded yet"}</dd>
         <dt>Picked up</dt><dd>${esc(fmtWhen(i.created_at))}</dd>
         ${i.uploaded_at ? `<dt>Uploaded</dt><dd>${esc(fmtWhen(i.uploaded_at))}</dd>` : ""}
       </dl>
@@ -585,31 +585,42 @@ function vClips() {
   return CL.runs.map(clipRun).join("") || `<div class="empty">No recording has been clipped yet. The clipper's output folders show up here.</div>`;
 }
 
+// navigator.clipboard only exists on https or localhost; the dashboard is usually opened as http://<lan-ip>
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+  ta.style.cssText = "position:fixed;opacity:0";
+  document.body.append(ta); ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("copy failed");
+}
+
 /* ---------------------------------------------------------- tiktok clips */
 async function loadTikTok(force = false) {
   if (!force && TT && Date.now() - TTat < 15000) return;
   try { TT = await get("/api/tiktok"); TTat = Date.now(); } catch { TT = TT || { clips: [] }; }
 }
 function ttCard(c) {
-  const posted = c.done_at || c.auto;
+  const posted = c.done_at;
   return `<div class="clip-card${posted ? " tt-done" : ""}">
     ${c.exists ? `<video src="/video/${c.id}" controls preload="metadata" playsinline></video>` : `<div class="notice bad">File is gone</div>`}
     <div class="clip-meta">
       <b>${esc(c.title)}</b>
-      <div class="small">${posted ? status("ok").replace(/>[^<]*<\/span>$/, `>${c.auto ? "Posted by Nightshift (Only you)" : `Uploaded ${esc(fmtWhen(c.done_at))}`}</span>`)
+      <div class="small">${posted ? status("ok").replace(/>[^<]*<\/span>$/, `>Uploaded ${esc(fmtWhen(c.done_at))}</span>`)
         : `<span class="faint">Not on TikTok yet</span>`}</div>
       <textarea class="tt-caption" readonly rows="6">${esc(c.caption)}</textarea>
       ${c.generated ? `<div class="faint small">Made from the YouTube description: this clip is older than the clipper's TikTok captions.</div>` : ""}
       <div class="btn-group">
         <button class="btn btn-sm" data-act="copy" data-v="${esc(c.caption)}">Copy caption</button>
         ${c.exists ? `<a class="btn btn-sm" href="/video/${c.id}?dl=1" download="${esc(c.file)}">Download</a>` : ""}
-        ${c.auto ? "" : `<button class="btn btn-sm ${c.done_at ? "" : "btn-primary"}" data-act="ttdone" data-id="${c.id}" data-done="${c.done_at ? "" : "1"}">${c.done_at ? "Undo" : "Mark uploaded"}</button>`}
+        <button class="btn btn-sm ${c.done_at ? "" : "btn-primary"}" data-act="ttdone" data-id="${c.id}" data-done="${c.done_at ? "" : "1"}">${c.done_at ? "Undo" : "Mark uploaded"}</button>
       </div>
     </div></div>`;
 }
 function vTikTok() {
   if (!TT) { setTop("TikTok Clips"); return `<div class="empty">Loading…</div>`; }
-  const open = TT.clips.filter(c => !c.done_at && !c.auto), posted = TT.clips.filter(c => c.done_at || c.auto);
+  const open = TT.clips.filter(c => !c.done_at), posted = TT.clips.filter(c => c.done_at);
   setTop("TikTok Clips", `${open.length} of ${TT.clips.length} approved clips not on TikTok yet`);
   return `<div class="card"><div class="card-head"><h2>To upload</h2></div>
       ${open.length ? `<div class="clip-grid">${open.map(ttCard).join("")}</div>` : `<div class="empty">Every approved clip is on TikTok</div>`}</div>
@@ -666,8 +677,7 @@ function vChannelContent(id) {
     <div class="card"><div class="card-head"><h2>History</h2></div>${itemTable(done.slice(0, 50), false)}</div>`;
 }
 const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
-const isTikTok = i => i.video_id?.startsWith("tiktok-");
-const videoLink = i => i?.video_id && !i.dry_run && !isTikTok(i) ? `<a href="https://youtu.be/${esc(i.video_id)}" target="_blank" rel="noopener">youtu.be/${esc(i.video_id)} ↗</a>` : "";
+const videoLink = i => i?.video_id && !i.dry_run ? `<a href="https://youtu.be/${esc(i.video_id)}" target="_blank" rel="noopener">youtu.be/${esc(i.video_id)} ↗</a>` : "";
 function vChannelFolder(id) {
   const c = S.channels.find(x => x.id === id); channelTop(c);
   const items = S.items.filter(i => i.channel_id === id);
@@ -701,11 +711,6 @@ function vChannelConnection(id) {
   const info = c.auth_info || {};
   const mismatch = c.authorized && c.handle && info.custom_url && info.custom_url.toLowerCase() !== c.handle.toLowerCase();
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-  if (c.platform === "tiktok") return `${channelTabs(id, "connection")}
-    <div class="card"><div class="card-head"><h2>TikTok account</h2></div><div class="card-body">
-      <p style="margin-top:0">${c.authorized ? "Logged in. Clips are posted as <b>Only you</b>; publish them in the TikTok app." : "Not logged in yet."}</p>
-      <div class="notice">Log in on a machine with a screen: <code>python -m nightshift tiktok-login ${esc(id)}</code>, then copy <code>data/tiktok/${esc(id)}</code> to the server's data folder.</div>
-    </div></div>`;
   return `${channelTabs(id, "connection")}
     <div class="card"><div class="card-head"><h2>YouTube account</h2></div><div class="card-body">
       ${c.authorized ? `<p style="margin-top:0">Connected to <b>${esc(info.title || "?")}</b> <span class="mono faint">${esc(info.custom_url || "")}</span></p>
@@ -1156,7 +1161,7 @@ const ACT = {
     await post(`/api/tiktok/${el.dataset.id}/done`, { done: !!el.dataset.done });
     await loadTikTok(true); render();
   },
-  copy: el => navigator.clipboard.writeText(el.dataset.v).then(() => toast("Copied")),
+  copy: el => copyText(el.dataset.v).then(() => toast("Copied"), () => toast("Copy failed", true)),
   // ---- editors
   "ed-mode": async el => {
     if (el.dataset.m === editor.mode) return;

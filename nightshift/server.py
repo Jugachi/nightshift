@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import demo, planner, store, tiktok, youtube
+from . import demo, planner, store, youtube
 from . import metadata as md
 from .db import iso, parse_iso, utcnow
 from .engine import Engine
@@ -92,7 +92,6 @@ def clips_payload(e: Engine) -> dict:
 def tiktok_payload(e: Engine) -> dict:
     """Clips approved on a YouTube channel, with their TikTok caption, for posting by hand."""
     roots = [r.resolve() for r in clip_roots(e.cfg)]
-    auto = {r["source_path"] for r in e.db.q("SELECT source_path FROM items WHERE video_id LIKE 'tiktok-%' AND dry_run=0")}
     done = {k[len("tiktok_done:"):]: v for k, v in
             ((r["key"], json.loads(r["value"])) for r in e.db.q("SELECT key, value FROM settings WHERE key LIKE 'tiktok_done:%'"))}
     clips, seen = [], set()
@@ -100,7 +99,7 @@ def tiktok_payload(e: Engine) -> dict:
                      "WHERE status IN ('planned','uploading','scheduled') ORDER BY COALESCE(publish_at, created_at) DESC"):
         ch = e.cfg.channels.get(it["channel_id"])
         f = Path(it["moved_to"] or it["source_path"])
-        if not ch or ch.platform == "tiktok" or it["source_path"] in seen or \
+        if not ch or it["source_path"] in seen or \
                 not any(f.resolve().is_relative_to(r) for r in roots):
             continue
         seen.add(it["source_path"])
@@ -114,8 +113,7 @@ def tiktok_payload(e: Engine) -> dict:
             caption = re.sub(r"\s*#shorts\b", "", f"{it['title']}\n\n{it['description'] or ''}", flags=re.I).strip()
         clips.append({"id": it["id"], "title": it["title"], "file": f.name, "exists": f.is_file(),
                       "caption": caption, "generated": not meta.get("tiktok_description"),
-                      "publish_at": it["publish_at"], "done_at": done.get(str(it["id"])),
-                      "auto": it["source_path"] in auto})
+                      "publish_at": it["publish_at"], "done_at": done.get(str(it["id"]))})
     return {"clips": clips}
 
 
@@ -181,8 +179,7 @@ def build_state(e: Engine) -> dict:
         channels.append({
             "id": ch.id, "name": ch.name, "handle": ch.handle, "platform": ch.platform,
             "enabled": ch.enabled, "paused": e.paused(ch.id), "dry_run": ch.is_dry_run(cfg),
-            **({"authorized": tiktok.profile_dir(cfg, ch).is_dir(), "auth_info": None} if ch.platform == "tiktok" else
-               {"authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch)}),
+            "authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch),
             "require_approval": ch.require_approval, "privacy": ch.upload.get("privacy") or "public",
             "sources": [folder_state(s) for s in ch.sources],
             "schedule": ch.schedule, "next_slots": nxt, "counts": counts.get(ch.id, {}),
@@ -217,8 +214,7 @@ def build_state(e: Engine) -> dict:
         it["video"] = f"/video/{it['id']}" if Path(it["source_path"]).suffix.lower() in PLAYABLE else None
         local = it["status"] != "skipped" and thumb_for(e, it["id"], it["moved_to"] or it["source_path"])
         it["thumb"] = (f"/thumb/{it['id']}?v={thumb_version(local)}" if local else
-                       f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"]
-                       and not it["video_id"].startswith("tiktok-") else None)
+                       f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"] else None)
     return {
         "now": iso(now), "timezone": cfg.timezone, "dry_run": cfg.dry_run,
         "restart_required": (cfg.host, cfg.port) != getattr(e, "bound", (cfg.host, cfg.port)),
