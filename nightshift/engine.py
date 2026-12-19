@@ -12,7 +12,7 @@ from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 
 from . import metadata as md
-from . import planner, youtube
+from . import planner, tiktok, youtube
 from .config import Config
 from .db import DB, iso, parse_iso, utcnow
 from .readiness import ReadyTracker
@@ -430,8 +430,8 @@ class Engine:
     # ----------------------------------------------------------- step: upload
     def uploads_last_24h(self) -> int:
         since = iso(utcnow() - timedelta(hours=24))
-        return self.db.one("SELECT COUNT(*) c FROM items WHERE uploaded_at>=? AND dry_run=0 AND video_id IS NOT NULL",
-                           (since,))["c"]
+        return self.db.one("SELECT COUNT(*) c FROM items WHERE uploaded_at>=? AND dry_run=0 AND video_id IS NOT NULL "
+                           "AND video_id NOT LIKE 'tiktok-%'", (since,))["c"]  # YouTube quota only
 
     def step_upload(self, step: dict, wf_id: str = "", idx: int = 0) -> str:
         if not self.upload_lock.acquire(blocking=False):
@@ -455,7 +455,7 @@ class Engine:
                 if pub and pub > utcnow() + ahead:
                     continue
                 dry = ch.is_dry_run(self.cfg)
-                if not dry and self.uploads_last_24h() >= self.cfg.daily_upload_limit:
+                if not dry and ch.platform != "tiktok" and self.uploads_last_24h() >= self.cfg.daily_upload_limit:
                     self.log("warn", "upload", f"Daily upload limit ({self.cfg.daily_upload_limit}) reached, rest waits")
                     break
                 try:
@@ -490,6 +490,8 @@ class Engine:
         if old and old <= utcnow():  # already public: a publishAt would make it private again
             raise ValueError("This video is already published")
         ch = self.cfg.channels[item["channel_id"]]
+        if ch.platform == "tiktok":
+            raise ValueError("TikTok posts have no release time: publish them in the TikTok app")
         if not item["dry_run"]:
             youtube.update_status(self.cfg, ch, item["video_id"], self.status_body(ch, pub))
         self.db.update_item(item["id"], publish_at=iso(pub), edited=1)
@@ -519,7 +521,11 @@ class Engine:
                 self.db.update_item(item["id"], progress=round(p, 3))
 
         try:
-            vid = youtube.fake_upload(path, progress) if dry else youtube.upload(self.cfg, ch, path, body, progress)
+            if ch.platform == "tiktok":
+                text = tiktok.caption(item["title"], item["description"] or "")
+                vid = tiktok.fake_upload(path, progress) if dry else tiktok.upload(self.cfg, ch, path, text, progress)
+            else:
+                vid = youtube.fake_upload(path, progress) if dry else youtube.upload(self.cfg, ch, path, body, progress)
         except youtube.QuotaExceeded:
             raise
         except Exception as e:
@@ -531,13 +537,13 @@ class Engine:
         self.db.update_item(item["id"], status="scheduled", video_id=vid, uploaded_at=iso(utcnow()), progress=1)
         self.log("info", ch.id, f"Uploaded '{item['title']}' -> {vid}")
         warn = []
-        if item["playlist_id"] and not dry:
+        if item["playlist_id"] and not dry and ch.platform != "tiktok":
             try:
                 youtube.add_to_playlist(self.cfg, ch, vid, item["playlist_id"])
             except Exception as e:
                 warn.append(f"playlist: {e}")
         thumb = md.find_thumbnail(path)
-        if thumb and not dry and up.get("thumbnails", True):
+        if thumb and not dry and ch.platform != "tiktok" and up.get("thumbnails", True):
             try:
                 youtube.set_thumbnail(self.cfg, ch, vid, thumb)
             except Exception as e:

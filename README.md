@@ -170,6 +170,18 @@ user, no admin rights): `deploy\windows\install-autostart.ps1`.
 Run the PC config with `channels_enabled: []` so it only clips (and can power off when idle). Write the
 clips to a NAS share, and let the NAS instance watch the clip and VOD folders and do all uploads.
 
+### TikTok
+
+TikTok's API can't post publicly for a tool like this, so Nightshift uses tiktok.com in Chromium (Playwright).
+Clips are posted as **Only you**; you publish them in the TikTok app. This automates TikTok's website,
+which TikTok's terms don't allow: your account can be flagged.
+
+1. `.venv/bin/python -m playwright install chromium`
+2. A channel file with `platform: tiktok`, sources and templates like any other channel (no schedule: it
+   posts at once). The caption is the title plus the description.
+3. On a machine with a screen: `python -m nightshift tiktok-login <channel>`, log in, close the window.
+4. Copy `data/tiktok/<channel>` to the server's data folder. Failed uploads leave a screenshot in `data/tiktok-errors/`.
+
 ## CLI
 ```
 python -m nightshift serve                  dashboard + scheduler + folder watcher
@@ -178,6 +190,7 @@ python -m nightshift check                  validate config, folders, connection
 python -m nightshift preview <channel> <f>  show the title/description a file would get
 python -m nightshift auth <channel>         connect a channel (--no-browser for headless)
 python -m nightshift playlists <channel>    list playlist IDs
+python -m nightshift tiktok-login <channel> log in to TikTok in a browser window
 python -m nightshift baseline               mark existing files as known (they won't be uploaded)
 ```
 

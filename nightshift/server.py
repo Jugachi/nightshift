@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import demo, planner, store, youtube
+from . import demo, planner, store, tiktok, youtube
 from .db import iso, parse_iso, utcnow
 from .engine import Engine
 
@@ -150,7 +150,8 @@ def build_state(e: Engine) -> dict:
         channels.append({
             "id": ch.id, "name": ch.name, "handle": ch.handle, "platform": ch.platform,
             "enabled": ch.enabled, "paused": e.paused(ch.id), "dry_run": ch.is_dry_run(cfg),
-            "authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch),
+            **({"authorized": tiktok.profile_dir(cfg, ch).is_dir(), "auth_info": None} if ch.platform == "tiktok" else
+               {"authorized": youtube.token_file(cfg, ch).exists(), "auth_info": youtube.token_info(cfg, ch)}),
             "require_approval": ch.require_approval, "privacy": ch.upload.get("privacy") or "public",
             "sources": [folder_state(s) for s in ch.sources],
             "schedule": ch.schedule, "next_slots": nxt, "counts": counts.get(ch.id, {}),
@@ -185,7 +186,8 @@ def build_state(e: Engine) -> dict:
         it["video"] = f"/video/{it['id']}" if Path(it["source_path"]).suffix.lower() in PLAYABLE else None
         local = it["status"] != "skipped" and thumb_for(e, it["id"], it["moved_to"] or it["source_path"])
         it["thumb"] = (f"/thumb/{it['id']}?v={thumb_version(local)}" if local else
-                       f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"] else None)
+                       f"https://i.ytimg.com/vi/{it['video_id']}/mqdefault.jpg" if it["video_id"] and not it["dry_run"]
+                       and not it["video_id"].startswith("tiktok-") else None)
     return {
         "now": iso(now), "timezone": cfg.timezone, "dry_run": cfg.dry_run,
         "restart_required": (cfg.host, cfg.port) != getattr(e, "bound", (cfg.host, cfg.port)),

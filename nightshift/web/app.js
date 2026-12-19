@@ -480,7 +480,7 @@ function renderDrawer() {
   if (["review", "planned"].includes(i.status)) acts.push(a("replan", "Move to next free slot"));
   if (["skipped"].includes(i.status)) acts.push(a("retry", "Plan again"));
   if (editable) acts.push(a("skip", i.status === "review" ? "Reject" : "Skip", "btn-danger"));
-  const movable = ["scheduled", "private"].includes(i.status) && i.video_id;  // uploaded, not yet released
+  const movable = ["scheduled", "private"].includes(i.status) && i.video_id && !isTikTok(i);  // uploaded, not yet released
   if (movable) acts.push(`<button class="btn btn-primary" data-act="ireschedule" data-id="${i.id}">Change release on YouTube</button>`);
   const vars = Object.entries(i.vars || {}).filter(([k]) => !k.startsWith("_"));
   swapHTML($("#overlay"), `<div class="scrim" data-act="close"></div>
@@ -504,7 +504,7 @@ function renderDrawer() {
       <dl class="kvtable">
         <dt>File</dt><dd class="mono">${esc(i.source_path)}</dd>
         ${i.moved_to ? `<dt>Moved to</dt><dd class="mono">${esc(i.moved_to)}</dd>` : ""}
-        <dt>Video</dt><dd>${i.video_id ? (i.dry_run ? `<span class="mono">${esc(i.video_id)}</span> <span class="faint">(simulated)</span>` : `<a href="https://studio.youtube.com/video/${esc(i.video_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio ↗</a>`) : "not uploaded yet"}</dd>
+        <dt>Video</dt><dd>${i.video_id ? (i.dry_run ? `<span class="mono">${esc(i.video_id)}</span> <span class="faint">(simulated)</span>` : isTikTok(i) ? `<a href="https://www.tiktok.com/tiktokstudio/content" target="_blank" rel="noopener">Posted as "Only you", open TikTok Studio ↗</a>` : `<a href="https://studio.youtube.com/video/${esc(i.video_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio ↗</a>`) : "not uploaded yet"}</dd>
         <dt>Picked up</dt><dd>${esc(fmtWhen(i.created_at))}</dd>
         ${i.uploaded_at ? `<dt>Uploaded</dt><dd>${esc(fmtWhen(i.uploaded_at))}</dd>` : ""}
       </dl>
@@ -630,7 +630,8 @@ function vChannelContent(id) {
     <div class="card"><div class="card-head"><h2>History</h2></div>${itemTable(done.slice(0, 50), false)}</div>`;
 }
 const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
-const videoLink = i => i?.video_id && !i.dry_run ? `<a href="https://youtu.be/${esc(i.video_id)}" target="_blank" rel="noopener">youtu.be/${esc(i.video_id)} ↗</a>` : "";
+const isTikTok = i => i.video_id?.startsWith("tiktok-");
+const videoLink = i => i?.video_id && !i.dry_run && !isTikTok(i) ? `<a href="https://youtu.be/${esc(i.video_id)}" target="_blank" rel="noopener">youtu.be/${esc(i.video_id)} ↗</a>` : "";
 function vChannelFolder(id) {
   const c = S.channels.find(x => x.id === id); channelTop(c);
   const items = S.items.filter(i => i.channel_id === id);
@@ -664,6 +665,11 @@ function vChannelConnection(id) {
   const info = c.auth_info || {};
   const mismatch = c.authorized && c.handle && info.custom_url && info.custom_url.toLowerCase() !== c.handle.toLowerCase();
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (c.platform === "tiktok") return `${channelTabs(id, "connection")}
+    <div class="card"><div class="card-head"><h2>TikTok account</h2></div><div class="card-body">
+      <p style="margin-top:0">${c.authorized ? "Logged in. Clips are posted as <b>Only you</b>; publish them in the TikTok app." : "Not logged in yet."}</p>
+      <div class="notice">Log in on a machine with a screen: <code>python -m nightshift tiktok-login ${esc(id)}</code>, then copy <code>data/tiktok/${esc(id)}</code> to the server's data folder.</div>
+    </div></div>`;
   return `${channelTabs(id, "connection")}
     <div class="card"><div class="card-head"><h2>YouTube account</h2></div><div class="card-body">
       ${c.authorized ? `<p style="margin-top:0">Connected to <b>${esc(info.title || "?")}</b> <span class="mono faint">${esc(info.custom_url || "")}</span></p>

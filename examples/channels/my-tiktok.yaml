@@ -1,0 +1,16 @@
+# Example: the same clips on TikTok, posted as "Only you" (publish them in the app). Needs: python -m nightshift tiktok-login my-tiktok
+id: my-tiktok
+name: My TikTok
+platform: tiktok
+enabled: true
+require_approval: true
+
+sources:
+  - path: "${clips}"
+    patterns: ["*.mp4"]
+    settle_seconds: 60
+    require_sidecar: true
+
+metadata:
+  title_template: "{title}"
+  description_template: "{description}"
