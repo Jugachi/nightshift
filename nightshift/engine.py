@@ -1,6 +1,7 @@
 """Workflow engine: built-in scheduler + steps (command, scan, upload)."""
 
 import fnmatch
+import re
 import json
 import logging
 import shutil
@@ -20,6 +21,13 @@ from .readiness import ReadyTracker
 log = logging.getLogger("nightshift")
 
 ACTIVE = ("review", "planned", "uploading", "scheduled")
+# Claude's usage limit ("You've hit your 5-hour limit · resets ..."): the window resets within 5 h
+USAGE_LIMIT = re.compile(r"hit your .{0,40}limit|usage limit reached", re.I)
+LIMIT_RETRY = timedelta(hours=5)
+
+
+def limit_retry_due(prev: dict) -> bool:
+    return bool(USAGE_LIMIT.search(prev["output"] or "")) and parse_iso(prev["ts"]) + LIMIT_RETRY <= utcnow()
 
 
 def list_files(folder: Path, patterns: list[str], recursive: bool = False) -> list[Path]:
@@ -283,7 +291,7 @@ class Engine:
         done = failed = 0
         for f in ready:
             prev =self.db.one("SELECT * FROM processed WHERE step_key=? AND path=?", (key, str(f)))
-            if prev and (prev["status"] == "ok" or not step.get("retry_failed", False)):
+            if prev and (prev["status"] == "ok" or not (step.get("retry_failed", False) or limit_retry_due(prev))):
                 continue
             ph = {"file": str(f), "stem": f.stem, "name": f.name, "dir": str(f.parent),
                   "out": str(out_dir or ""), "date": datetime.fromtimestamp(f.stat().st_mtime, self.cfg.tz).strftime("%Y-%m-%d")}
@@ -307,6 +315,9 @@ class Engine:
             failed += 0 if ok else 1
             if ok and out_dir:  # process exited -> its output files are complete
                 self.ready.trust([p for p in out_dir.rglob("*") if p.is_file()])
+            if not ok and USAGE_LIMIT.search(output):
+                self.log("warn", f"wf:{wf_id}", f"Usage limit hit, the rest waits; {f.name} is retried after {LIMIT_RETRY}")
+                break
         if failed:
             raise RuntimeError(f"{failed} of {done} file(s) failed (retry from dashboard)")
         return f"{done} file(s) processed" + (f", {len(waiting)} still being written" if waiting else "")
