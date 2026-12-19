@@ -9,6 +9,7 @@ const clone = o => JSON.parse(JSON.stringify(o ?? null));
 let S = null;            // live state  (/api/state)
 let C = null;            // config      (/api/config)
 let CL = null, CLat = 0; // clipper results (/api/clips), loaded on the Clips page
+let TT = null, TTat = 0; // approved clips with TikTok captions (/api/tiktok)
 let editor = null;       // { kind, key, M, isNew, dirty, mode, preview, errors }
 let drawerItem = null;
 const ui = { qStatus: "all", qChannel: "", qSearch: "", week: 0, day: 0, month: 0, sched: localStorage.getItem("nightshift.sched") || "week", hidden: new Set(), openRuns: new Set(), actTab: "events", level: "" };
@@ -78,6 +79,7 @@ const ICON = {
   schedule: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   queue: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  tiktok: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   clips: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/>',
   workflows: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 3 3v6.5M6 8.5V18h9.5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
@@ -183,6 +185,7 @@ async function render(opts = {}) {
   else if (p === "queue") swapHTML(view, vQueue(), opts.tick);
   else if (p === "activity") swapHTML(view, vActivity(), opts.tick);
   else if (p === "clips") { await loadClips(); swapHTML(view, vClips(), opts.tick); }
+  else if (p === "tiktok") { await loadTikTok(); swapHTML(view, vTikTok(), opts.tick); }
   else if (p === "workflows" && !a) swapHTML(view, vWorkflows(), opts.tick);
   else if (p === "workflows") { initWorkflowEditor(a === "new" ? null : a); swapHTML(view, vWorkflowEditor(), opts.tick); }
   else if (p === "channels" && a === "new" && b === "manual") { initChannelEditor(null); swapHTML(view, vChannelEditor(), opts.tick); schedulePreview(0); }
@@ -221,6 +224,7 @@ function renderSidebar() {
       ${link("queue", "Queue", "queue", p === "queue", attention ? `<span class="count warn">${attention}</span>` : "")}
       ${link("activity", "Activity", "activity", p === "activity")}
       ${S.clipper ? link("clips", "Clips", "clips", p === "clips") : ""}
+      ${S.clipper ? link("tiktok", "TikTok Clips", "tiktok", p === "tiktok") : ""}
     </nav>
     <div class="nav-label"><span>Channels</span><button title="Add channel" onclick="location.hash='#/channels/new'">+</button></div>
     <nav class="nav">
@@ -579,6 +583,38 @@ function vClips() {
   setTop("Clips", "What the clipper made from each recording, with its own critique");
   if (!CL) return `<div class="empty">Loading…</div>`;
   return CL.runs.map(clipRun).join("") || `<div class="empty">No recording has been clipped yet. The clipper's output folders show up here.</div>`;
+}
+
+/* ---------------------------------------------------------- tiktok clips */
+async function loadTikTok(force = false) {
+  if (!force && TT && Date.now() - TTat < 15000) return;
+  try { TT = await get("/api/tiktok"); TTat = Date.now(); } catch { TT = TT || { clips: [] }; }
+}
+function ttCard(c) {
+  const posted = c.done_at || c.auto;
+  return `<div class="clip-card${posted ? " tt-done" : ""}">
+    ${c.exists ? `<video src="/video/${c.id}" controls preload="metadata" playsinline></video>` : `<div class="notice bad">File is gone</div>`}
+    <div class="clip-meta">
+      <b>${esc(c.title)}</b>
+      <div class="small">${posted ? status("ok").replace(/>[^<]*<\/span>$/, `>${c.auto ? "Posted by Nightshift (Only you)" : `Uploaded ${esc(fmtWhen(c.done_at))}`}</span>`)
+        : `<span class="faint">Not on TikTok yet</span>`}</div>
+      <textarea class="tt-caption" readonly rows="6">${esc(c.caption)}</textarea>
+      ${c.generated ? `<div class="faint small">Made from the YouTube description: this clip is older than the clipper's TikTok captions.</div>` : ""}
+      <div class="btn-group">
+        <button class="btn btn-sm" data-act="copy" data-v="${esc(c.caption)}">Copy caption</button>
+        ${c.exists ? `<a class="btn btn-sm" href="/video/${c.id}?dl=1" download="${esc(c.file)}">Download</a>` : ""}
+        ${c.auto ? "" : `<button class="btn btn-sm ${c.done_at ? "" : "btn-primary"}" data-act="ttdone" data-id="${c.id}" data-done="${c.done_at ? "" : "1"}">${c.done_at ? "Undo" : "Mark uploaded"}</button>`}
+      </div>
+    </div></div>`;
+}
+function vTikTok() {
+  if (!TT) { setTop("TikTok Clips"); return `<div class="empty">Loading…</div>`; }
+  const open = TT.clips.filter(c => !c.done_at && !c.auto), posted = TT.clips.filter(c => c.done_at || c.auto);
+  setTop("TikTok Clips", `${open.length} of ${TT.clips.length} approved clips not on TikTok yet`);
+  return `<div class="card"><div class="card-head"><h2>To upload</h2></div>
+      ${open.length ? `<div class="clip-grid">${open.map(ttCard).join("")}</div>` : `<div class="empty">Every approved clip is on TikTok</div>`}</div>
+    ${posted.length ? `<details class="card run-done"><summary class="card-head"><h2>On TikTok (${posted.length})</h2></summary>
+      <div class="clip-grid">${posted.map(ttCard).join("")}</div></details>` : ""}`;
 }
 
 /* -------------------------------------------------------------- activity */
@@ -1115,6 +1151,10 @@ const ACT = {
       box.innerHTML = r.length ? `<table class="t"><thead><tr><th>Playlist</th><th>ID</th><th></th></tr></thead><tbody>${r.map(p =>
         `<tr><td>${esc(p.title)}</td><td class="mono small">${esc(p.id)}</td><td><button class="btn btn-sm" data-act="copy" data-v="${esc(p.id)}">Copy ID</button></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No playlists on this channel</div>`;
     } catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  },
+  ttdone: async el => {
+    await post(`/api/tiktok/${el.dataset.id}/done`, { done: !!el.dataset.done });
+    await loadTikTok(true); render();
   },
   copy: el => navigator.clipboard.writeText(el.dataset.v).then(() => toast("Copied")),
   // ---- editors

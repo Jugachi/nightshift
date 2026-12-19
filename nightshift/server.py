@@ -10,6 +10,7 @@ import re
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import demo, planner, store, tiktok, youtube
+from . import metadata as md
 from .db import iso, parse_iso, utcnow
 from .engine import Engine
 
@@ -86,6 +87,36 @@ def clips_payload(e: Engine) -> dict:
                          "clips": clips, "summary": summary, "summary_md": md_text, "log": log,
                          "sheets": sorted(p.name for p in (d / "_work").glob("*.jpg")) if (d / "_work").is_dir() else []})
     return {"runs": runs}
+
+
+def tiktok_payload(e: Engine) -> dict:
+    """Clips approved on a YouTube channel, with their TikTok caption, for posting by hand."""
+    roots = [r.resolve() for r in clip_roots(e.cfg)]
+    auto = {r["source_path"] for r in e.db.q("SELECT source_path FROM items WHERE video_id LIKE 'tiktok-%' AND dry_run=0")}
+    done = {k[len("tiktok_done:"):]: v for k, v in
+            ((r["key"], json.loads(r["value"])) for r in e.db.q("SELECT key, value FROM settings WHERE key LIKE 'tiktok_done:%'"))}
+    clips, seen = [], set()
+    for it in e.db.q("SELECT id, channel_id, source_path, moved_to, title, description, publish_at FROM items "
+                     "WHERE status IN ('planned','uploading','scheduled') ORDER BY COALESCE(publish_at, created_at) DESC"):
+        ch = e.cfg.channels.get(it["channel_id"])
+        f = Path(it["moved_to"] or it["source_path"])
+        if not ch or ch.platform == "tiktok" or it["source_path"] in seen or \
+                not any(f.resolve().is_relative_to(r) for r in roots):
+            continue
+        seen.add(it["source_path"])
+        side = md.find_sidecar(f)
+        try:
+            meta = json.loads(side.read_text(encoding="utf-8")) if side else {}
+        except (OSError, ValueError):
+            meta = {}
+        caption = meta.get("tiktok_description")
+        if not caption:  # clips from before the clipper wrote TikTok captions
+            caption = re.sub(r"\s*#shorts\b", "", f"{it['title']}\n\n{it['description'] or ''}", flags=re.I).strip()
+        clips.append({"id": it["id"], "title": it["title"], "file": f.name, "exists": f.is_file(),
+                      "caption": caption, "generated": not meta.get("tiktok_description"),
+                      "publish_at": it["publish_at"], "done_at": done.get(str(it["id"])),
+                      "auto": it["source_path"] in auto})
+    return {"clips": clips}
 
 
 _thumb_cache: dict[str, tuple[float, str | None]] = {}
@@ -217,7 +248,7 @@ def make_handler(engine: Engine):
         def log_message(self, *a):
             pass
 
-        def _send_file(self, f: Path, ctype: str):
+        def _send_file(self, f: Path, ctype: str, download: bool = False):
             """Stream a file with HTTP Range support (video seeking), 1 MB at a time."""
             size = f.stat().st_size
             start, end, code = 0, size - 1, 200
@@ -236,6 +267,8 @@ def make_handler(engine: Engine):
             self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", "no-cache")
+            if download:
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(f.name)}")
             if code == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
@@ -281,7 +314,7 @@ def make_handler(engine: Engine):
                 f = row and Path(row["moved_to"] or row["source_path"])
                 if not f or not f.is_file() or f.suffix.lower() not in PLAYABLE:
                     return self._send(404, {"error": "not found"})
-                return self._send_file(f, PLAYABLE[f.suffix.lower()])
+                return self._send_file(f, PLAYABLE[f.suffix.lower()], download=u.query == "dl=1")
             if u.path.startswith("/thumb/"):
                 row = engine.db.one("SELECT source_path, moved_to FROM items WHERE id=?", (int(u.path[7:] or 0),)) \
                     if u.path[7:].isdigit() else None
@@ -292,6 +325,8 @@ def make_handler(engine: Engine):
                                   cache="private, max-age=86400, immutable")  # URL carries ?v=<version>
             if u.path == "/api/state":
                 return self._send(200, build_state(engine))
+            if u.path == "/api/tiktok":
+                return self._send(200, tiktok_payload(engine))
             if u.path == "/api/clips":
                 return self._send(200, clips_payload(engine))
             if u.path == "/api/config":
@@ -342,6 +377,13 @@ def make_handler(engine: Engine):
         def route(self, parts, body):
             e, cfg = engine, engine.cfg
             match parts:
+                case ["api", "tiktok", item_id, "done"]:
+                    key = f"tiktok_done:{int(item_id)}"
+                    if body.get("done"):
+                        e.db.set_setting(key, iso(utcnow()))
+                    else:
+                        e.db.x("DELETE FROM settings WHERE key=?", (key,))
+                    return {"ok": True}
                 # ---- workflows
                 case ["api", "workflows", "save"]:
                     store.save_workflow(cfg, body["data"], body.get("original_id"))
